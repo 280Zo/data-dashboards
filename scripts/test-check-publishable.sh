@@ -94,7 +94,7 @@ expect_broken() {
     printf 'clean\n' > "$repo/b.md"
     arg=${arg//HEAD_SHA/$(git -C "$repo" rev-parse HEAD)}
     if (cd "$repo" && PATH="$work/fakebin:$PATH" BREAK_GIT_ON="$arg" \
-            bash "$checker" "$denylist" >/dev/null 2>&1); then got=passes; else got=fails; fi
+            bash "$checker" --history-folders "$denylist" >/dev/null 2>&1); then got=passes; else got=fails; fi
     if [[ "$got" == "$want" ]]; then
         echo "ok   $name"
     else
@@ -208,7 +208,19 @@ else
     failures=$((failures + 1))
 fi
 # Commit metadata (template P8.3): author and committer names and emails, and the message, in
-# every commit, match the denylist like file content does.
+# every commit, match the denylist like file content does, whenever history is checked
+# (--history-folders, or a remote set); a local repo's own history isn't scanned without them.
+check_history() {  # check_history <passes|fails> <name> <repo>: with --history-folders
+    local want=$1 name=$2 repo=$3 got
+    if (cd "$repo" && bash "$checker" --history-folders "$denylist" >/dev/null); then
+        got=passes; else got=fails; fi
+    if [[ "$got" == "$want" ]]; then
+        echo "ok   $name"
+    else
+        echo "FAIL $name: expected it $want, it $got"
+        failures=$((failures + 1))
+    fi
+}
 meta_repo() {  # meta_repo <name> <author name> <author email> <committer name> <message>
     local repo="$work/$1"
     mkdir -p "$repo"
@@ -222,14 +234,25 @@ meta_repo() {  # meta_repo <name> <author name> <author email> <committer name> 
     git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -am later
 }
 meta_repo author_email_hit t me@ExampleCorp-Internal.example t first
-check fails author_email_hit "$work/author_email_hit"
+check_history fails author_email_hit "$work/author_email_hit"
 meta_repo committer_name_hit t t@example.invalid "examplecorp-internal bot" first
-check fails committer_name_hit "$work/committer_name_hit"
+check_history fails committer_name_hit "$work/committer_name_hit"
 meta_repo commit_message_hit t t@example.invalid t $'first\n\nFor examplecorp-internal.'
-check fails commit_message_hit "$work/commit_message_hit"
+check_history fails commit_message_hit "$work/commit_message_hit"
 meta_repo clean_metadata_passes t t@example.invalid t first
-check passes clean_metadata_passes "$work/clean_metadata_passes"
-meta_out=$(cd "$work/author_email_hit" && bash "$checker" "$denylist" 2>&1 || true)
+check_history passes clean_metadata_passes "$work/clean_metadata_passes"
+# A denylisted word only in an old commit's file: the same rule as metadata.
+expect passes denylisted_term_only_in_history notes/a.md 'see examplecorp-internal\n' deleted
+check_history fails denylisted_term_only_in_history_with_flag \
+    "$work/denylisted_term_only_in_history"
+# Without the flag and without a remote (a private working repo): metadata isn't scanned.
+check passes metadata_not_scanned_without_history "$work/author_email_hit"
+check passes message_not_scanned_without_history "$work/commit_message_hit"
+# A remote turns history checking on, metadata included.
+git -C "$work/commit_message_hit" remote add origin https://example.invalid/x.git
+check fails metadata_scanned_with_a_remote "$work/commit_message_hit"
+meta_out=$(cd "$work/author_email_hit" && bash "$checker" --history-folders "$denylist" 2>&1 \
+    || true)
 if grep -q "^NOT PUBLISHABLE: commit [0-9a-f]\{12\} metadata contains a denylisted string$" \
         <<<"$meta_out"; then
     echo "ok   metadata_problem_names_the_commit"

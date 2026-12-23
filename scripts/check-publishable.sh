@@ -7,7 +7,8 @@
 #
 # The optional denylist holds one owner-specific string per line (an org or app name, say),
 # matched case-insensitively as fixed text; blank lines and lines starting with # are ignored.
-# It's matched against file content (index, work tree, every commit) and against every commit's
+# It's matched against file content in the index and the work tree, and, when history is
+# checked (--history-folders or a remote, as for folders below), against every commit's content,
 # author, committer and message.
 # Keep the denylist in your instance repo, never in the platform repo.
 #
@@ -175,8 +176,11 @@ if [[ -n "$denylist" ]]; then
         # untracked files that aren't ignored.
         git_grep --cached -I -i -F -l -f "$deny"
         git_grep --untracked -I -i -F -l -f "$deny"
-        if $has_history; then
-            # Every commit, 200 at a time (xargs would turn "no match" into its own exit 123).
+        # Every commit's content and metadata, when history is checked (--history-folders or a
+        # remote): the fresh repo before a publish. This local repo's own history is never
+        # published, and still holds what moved out of it.
+        if $has_history && $history_folders; then
+            # 200 commits at a time (xargs would turn "no match" into its own exit 123).
             rc=0
             commits=$(git rev-list --all) || rc=$?
             (( rc == 0 )) || git_failed rev-list "$rc"
