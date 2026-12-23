@@ -5,6 +5,7 @@ and can never change what the platform accounts own."""
 import importlib.util
 import io
 import os
+import re
 import zipfile
 from pathlib import Path
 
@@ -463,5 +464,9 @@ def test_the_readme_says_how_to_read_the_analyst_password_from_the_repo_folder()
     readme = (SUPERSET.parent / "README.md").read_text()
     assert "cat secrets/superset_analyst_password; echo" in readme
     assert "analyst_reader" not in readme and "analyst_db_password" not in readme
-    # Tenant-free: no one's own paths (a generic /home/<you>/ example elsewhere is fine).
-    assert "/home/aj" not in readme and "$HOME/AI" not in readme and "~/AI/" not in readme
+    # Tenant-free: no one's own home folder in the docs a stranger reads; a placeholder such as
+    # /home/<you>/ is fine.
+    home = re.compile(r"/(?:home|Users)/(?!<)[^/\s<>`'\"]+/")
+    for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md", ".env.example"):
+        text = (SUPERSET.parent / name).read_text()
+        assert not home.findall(text), (name, home.findall(text))

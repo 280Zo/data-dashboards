@@ -12,12 +12,17 @@ import yaml
 
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[2])
 OLD = "app" + "sec" + "_platform"
-SKIP_DIRS = {".git", "target", "dbt_packages", "logs", "__pycache__", ".pytest_cache", "node_modules"}
+SKIP_DIRS = {".git", "target", "dbt_packages", "logs", "__pycache__", ".pytest_cache", "node_modules",
+             "secrets", "backups"}
+# A checkout's own gitignored settings, written from its .env (scripts/sync): never published.
+LOCAL_FILES = {".env", "pipelines.env", "superset-packs.json", "compose.override.yaml"}
 
 
 def _repo_files():
     for path in ROOT.rglob("*"):
-        if path.is_file() and not SKIP_DIRS & set(path.relative_to(ROOT).parts):
+        rel = path.relative_to(ROOT)
+        if (path.is_file() and not SKIP_DIRS & set(rel.parts)
+                and rel.as_posix() not in LOCAL_FILES):
             yield path
 
 
