@@ -1,0 +1,9 @@
+# The source and pack folders the platform repo may publish (scripts/check-publishable.sh): any
+# other sources/<name>/ or packs/<name>/ folder is refused.
+# An install's own sources and packs live in its instance folder.
+sources/demo
+sources/github
+sources/hackerone
+sources/reference
+packs/demo
+packs/pipeline_health

@@ -1,0 +1,40 @@
+"""@@title@@ (made by scripts/new-source): fetch() returns items with stable ids, and a
+collection stores and lists them. Run with the instance's other tests."""
+
+from contextlib import contextmanager
+from pathlib import Path
+
+from data_dashboards import discovery
+
+discovery.instance_roots(Path(__file__).resolve().parents[3])
+
+from dd_instance.sources.@@name@@ import assets  # noqa: E402
+
+
+def test_fetch_returns_items_with_unique_ids():
+    items = assets.fetch()
+    ids = [item["id"] for item in items]
+    assert items and all(isinstance(i, str) and i for i in ids) and len(ids) == len(set(ids))
+
+
+def test_collect_stores_and_lists_every_item(monkeypatch):
+    stored, listed = [], {}
+
+    @contextmanager
+    def run(conn, run_id, source, dataset):
+        r = type("Run", (), {"records_seen": 0, "records_new": 0})()
+        yield r
+
+    monkeypatch.setattr(assets, "collection_run", run)
+    monkeypatch.setattr(assets, "store_raw", lambda conn, s, d, rows: stored.extend(rows)
+                        or len(rows))
+    monkeypatch.setattr(assets, "record_listing", lambda conn, **kw: listed.update(kw))
+    result = assets.collect(object(), "run-1")
+    assert result["seen"] == result["new"] == len(assets.fetch())
+    assert {r["natural_id"] for r in stored} == {i["id"] for i in assets.fetch()}
+    assert listed["complete"] is True and listed["source"] == "@@name@@"
+
+
+def test_one_raw_table():
+    keys = {k.to_user_string() for a in assets.ASSETS for k in a.keys}
+    assert keys == {"raw_@@name@@/items"}

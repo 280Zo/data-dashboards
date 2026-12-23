@@ -1,0 +1,7 @@
+version: 2
+
+sources:
+  - name: raw_@@name@@
+    schema: raw_@@name@@
+    tables:
+      - name: items

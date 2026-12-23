@@ -1,0 +1,415 @@
+name: data-dashboards
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+x-pipelines-env: &pipelines-env
+  TZ: ${TZ:-UTC}
+  PG_HOST: postgres
+  REFRESH_INTERVAL_MINUTES: ${REFRESH_INTERVAL_MINUTES:-240}
+  RETRY_AFTER_FAILURE_MINUTES: ${RETRY_AFTER_FAILURE_MINUTES:-15}
+  # Names an install may keep from before (template P6): the warehouse database and the
+  # Dagster code location (schedules and sensors keep their state under it).
+  WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+  DAGSTER_LOCATION_NAME: ${DAGSTER_LOCATION_NAME:-data_dashboards}
+  # Source settings (per-source intervals, REFERENCE_HOUR, ...) aren't listed here: the
+  # pipelines service gets them from pipelines.env (env_file, written by scripts/sync from
+  # .env) and each source.toml gives the defaults.
+
+x-pipelines: &pipelines
+  <<: *hardening
+  image: data-dashboards/pipelines:local
+  environment: *pipelines-env
+  secrets: [dagster_db_password, etl_db_password]
+  # Docker's tini as PID 1, then scripts/watchdog.sh, which restarts a hung service by ending
+  # it (see README: Daily use).
+  init: true
+  volumes:
+    - ./scripts/watchdog.sh:/scripts/watchdog.sh:ro
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:18.7-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
+    # Time for a fast shutdown on docker stop or a reboot (past the watchdog's KILL_AFTER), so
+    # Postgres isn't SIGKILLed after Docker's 10 s default and left to crash recovery.
+    stop_grace_period: 120s
+    environment:
+      TZ: ${TZ:-UTC}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # The warehouse database the init scripts create and set up.
+      WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+      # Longest a dashboard query (login reader) may run; init/02-reader-timeout.sh sets it.
+      READER_STATEMENT_TIMEOUT: ${READER_STATEMENT_TIMEOUT:-60s}
+      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-true}
+      WATCHDOG_INTERVAL: "30"
+      WATCHDOG_FAILURES: "10"
+      WATCHDOG_START_SECONDS: "300"
+      WATCHDOG_PROBE_TIMEOUT: "10"
+      # pg_isready's 1 ("rejecting connections") is crash recovery after a restart: alive.
+      WATCHDOG_OK_CODES: "0 1"
+      # Fast shutdown, as the image's own stop signal.
+      WATCHDOG_STOP_SIGNAL: INT
+      WATCHDOG_KILL_AFTER: "60"
+    secrets:
+      - postgres_password
+      - dagster_db_password
+      - superset_db_password
+      - etl_db_password
+      - reader_db_password
+    # default: every service; ci: only the CI container (scripts/test-changed.sh).
+    networks: [default, ci]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./scripts/watchdog.sh:/scripts/watchdog.sh:ro
+    init: true
+    # The watchdog runs the image's own entrypoint with the command below as its arguments.
+    entrypoint: ["/scripts/watchdog.sh",
+                 "pg_isready", "-q", "-h", "/var/run/postgresql", "-U", "postgres",
+                 "-d", "postgres", "-t", "5",
+                 "--", "docker-entrypoint.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Memory and parallelism for the dbt rebuilds; the defaults suit a small laptop. Raise them
+    # in .env on a bigger machine (see .env.example).
+    command: ["postgres",
+              "-c", "shared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}",
+              "-c", "work_mem=${POSTGRES_WORK_MEM:-32MB}",
+              "-c", "maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-256MB}",
+              "-c", "effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-2GB}",
+              "-c", "max_worker_processes=${POSTGRES_MAX_WORKER_PROCESSES:-8}",
+              "-c", "max_parallel_workers=${POSTGRES_MAX_PARALLEL_WORKERS:-4}",
+              "-c", "max_parallel_workers_per_gather=${POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER:-2}",
+              "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-150}"]
+    shm_size: ${POSTGRES_SHM_SIZE:-256mb}
+
+  pipelines:
+    <<: *pipelines
+    build:
+      context: ./pipelines
+      target: runtime
+      # The git revision the image is built from (scripts/go-live.sh sets it); the dbt step saves
+      # the production manifest only when it matches the deployed revision.
+      # The root dbt project's name (template P6): an install made before keeps its own.
+      args:
+        REVISION: ${DD_REVISION:-unknown}
+        DBT_PROJECT_NAME: ${DBT_PROJECT_NAME:-data_dashboards}
+    # Never the whole .env: scripts/sync (run by setup.sh, go-live.sh and test-changed.sh)
+    # writes pipelines.env with only the settings of the platform's and the instance's sources
+    # and packs (HACKERONE_*, GITHUB_*, REFERENCE_*, ...) and ENABLED_SOURCES / ENABLED_PACKS
+    # that .env sets; an unset or empty one takes its manifest default. The entries below win
+    # over it. Missing file: compose stops.
+    env_file:
+      - path: pipelines.env
+        required: true
+    environment:
+      <<: *pipelines-env
+      # Pack settings come from pipelines.env, defaults from each pack.toml, like the source
+      # settings.
+      INSTANCE_CODE_DIR: /opt/instance
+      DBT_THREADS: ${DBT_THREADS:-4}
+      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-true}
+      WATCHDOG_INTERVAL: "60"
+      WATCHDOG_FAILURES: "5"
+      WATCHDOG_START_SECONDS: "120"
+      WATCHDOG_PROBE_TIMEOUT: "30"
+      WATCHDOG_STOP_SIGNAL: TERM
+      WATCHDOG_KILL_AFTER: "30"
+    # superset_warmup_password: the warm-up signs in as its own read-only bot (warmup_bot) to warm
+    # the dashboards (dashboard_warmup.py; read from the file, held in memory only).
+    # Source API credentials come from the secrets/sources mount below, not from here.
+    secrets: [dagster_db_password, etl_db_password, superset_warmup_password]
+    volumes:
+      # The instance folder (INSTANCE_DIR; see instance-example), read-only: its sources/ and
+      # packs/ load beside the platform's (discovery.py, INSTANCE_CODE_DIR), and an instance
+      # pack's dbt package reads its seeds from its seeds/ folder. That code runs with this
+      # container's secrets: only the owner's trusted code belongs there. Only this service
+      # (and ci) mounts it; runs execute here, never in the webserver or daemon.
+      - ${INSTANCE_DIR:-./instance-example}:/opt/instance:ro
+      # Three of the instance's seeds belong to platform projects and are mounted on their own:
+      # dashboard_markers.csv and news_watch.csv (root), asset_map.csv (HackerOne package).
+      - ${INSTANCE_DIR:-./instance-example}/seeds/dashboard_markers.csv:/opt/app/dbt/seeds/dashboard_markers.csv:ro
+      - ${INSTANCE_DIR:-./instance-example}/seeds/news_watch.csv:/opt/app/dbt/seeds/news_watch.csv:ro
+      - ${INSTANCE_DIR:-./instance-example}/seeds/asset_map.csv:/opt/app/data_dashboards/sources/hackerone/dbt/seeds/asset_map.csv:ro
+      # The exported dashboards Superset imports: the warm-up after each refresh sends their
+      # charts' saved queries, signed in as the warm-up bot, as a browser would.
+      - ${INSTANCE_DIR:-./instance-example}/superset/assets:/opt/app/superset_assets:ro
+      # The production dbt manifest after each successful build, and the deployed revision
+      # (data_dashboards/prod_state.py); read by scripts/test-changed.sh and go-live.sh.
+      - dbt_state:/opt/app/state
+      # Source API credentials (secrets/sources/<name>, see each source.toml), to the code
+      # location only; the webserver and daemon never see them. read_secret looks here first.
+      - ./secrets/sources:/run/secrets/sources:ro
+      # The same pipelines.env, so the code location can refuse a key that isn't a source
+      # setting (a hand edit, say) before anything runs (discovery.check_env_file).
+      - ./pipelines.env:/run/config/pipelines.env:ro
+      - ./scripts/watchdog.sh:/scripts/watchdog.sh:ro
+    # data_dashboards.startup first fails runs a restart left without a worker, then execs one
+    # `dagster api grpc` process (no proxy, no --heartbeat). `dagster code-server start` runs the
+    # code in a worker that shuts down after 30 s without a heartbeat, which a laptop suspend
+    # causes, and never restarts it. If this process dies, the container exits and the restart
+    # policy starts it again. Code changes need the container recreated (deploys do that).
+    # The command and healthcheck use modules in the image: rebuild it with this file
+    # (docker compose up -d --build).
+    # --lazy-load-user-code: a definitions error (a bad setting, say) is served and shown in
+    # Dagster, and the healthcheck reports it, instead of the process exiting in a loop.
+    # The image's entrypoint loads the secrets, then scripts/watchdog.sh runs the code server.
+    # Its probe (--alive) fails only when the server doesn't answer; a definitions error is
+    # served, not restarted.
+    command: ["/scripts/watchdog.sh", "python", "-m", "data_dashboards.healthcheck", "--alive",
+              "--", "python", "-m", "data_dashboards.startup",
+              "dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4000", "--lazy-load-user-code",
+              "-m", "data_dashboards.definitions"]
+    restart: unless-stopped
+    # Docker's tini as PID 1: forwards SIGTERM to the watchdog (and on to the code server) and
+    # reaps the orphaned children of runs and dbt.
+    init: true
+    healthcheck:
+      # Lists the code location's definitions; fails when the code can't be served.
+      test: ["CMD", "python", "-m", "data_dashboards.healthcheck"]
+      # Each check costs about 0.5 s of CPU (it imports Dagster); 30 s keeps that small on a laptop.
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  dagster-webserver:
+    <<: *pipelines
+    environment:
+      <<: *pipelines-env
+      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-true}
+      WATCHDOG_INTERVAL: "60"
+      WATCHDOG_FAILURES: "5"
+      WATCHDOG_START_SECONDS: "120"
+      WATCHDOG_PROBE_TIMEOUT: "15"
+      WATCHDOG_STOP_SIGNAL: TERM
+      WATCHDOG_KILL_AFTER: "30"
+    command: ["/scripts/watchdog.sh",
+              "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=5)",
+              "--", "dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-w", "/opt/dagster/workspace.yaml"]
+    ports:
+      - "127.0.0.1:${DAGSTER_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    depends_on:
+      pipelines:
+        condition: service_healthy
+
+  dagster-daemon:
+    <<: *pipelines
+    environment:
+      <<: *pipelines-env
+      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-true}
+      WATCHDOG_INTERVAL: "60"
+      WATCHDOG_FAILURES: "5"
+      WATCHDOG_START_SECONDS: "180"
+      WATCHDOG_PROBE_TIMEOUT: "30"
+      WATCHDOG_STOP_SIGNAL: TERM
+      WATCHDOG_KILL_AFTER: "30"
+    # The probe fails when any required daemon has written no heartbeat to Dagster's database
+    # for 30 minutes (Dagster's default tolerance), or when that database can't be reached.
+    command: ["/scripts/watchdog.sh", "dagster-daemon", "liveness-check",
+              "--", "dagster-daemon", "run", "-w", "/opt/dagster/workspace.yaml"]
+    depends_on:
+      pipelines:
+        condition: service_healthy
+
+  superset:
+    <<: *hardening
+    build:
+      context: ./superset
+      # The platform packs' page folders, baked in at /app/packs (the Dockerfile copies only
+      # their dashboards/ folders).
+      additional_contexts:
+        packs: ./pipelines/data_dashboards/packs
+    image: data-dashboards/superset:local
+    environment:
+      TZ: ${TZ:-UTC}
+      SUPERSET_LOAD_EXAMPLES: "no"
+      SUPERSET_ALLOW_UNSAFE_EVAL: ${SUPERSET_ALLOW_UNSAFE_EVAL:-false}
+      SUPERSET_BRAND_COLORS: ${SUPERSET_BRAND_COLORS:-}
+      # Removed (themes are chosen under Settings > Themes); passed only so a leftover value in
+      # .env stops Superset instead of being ignored.
+      SUPERSET_DARK_THEME_FILE: ${SUPERSET_DARK_THEME_FILE:-}
+      SUPERSET_THEME_FILE: ${SUPERSET_THEME_FILE:-}
+      SUPERSET_ENABLE_TEMPLATE_PROCESSING: ${SUPERSET_ENABLE_TEMPLATE_PROCESSING:-false}
+      SUPERSET_CHART_DATA_RATE_LIMIT: ${SUPERSET_CHART_DATA_RATE_LIMIT:-200 per second}
+      # Names in Superset an install may keep from before (template P6): the warehouse database,
+      # its connection's label, the shared analyst account and its role, the warm-up bot's role,
+      # and the admin's display name. The access sync (analyst_access.py) reads them.
+      WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+      DD_WAREHOUSE_LABEL: ${DD_WAREHOUSE_LABEL:-Warehouse}
+      DD_ANALYST_USER: ${DD_ANALYST_USER:-analyst}
+      DD_ANALYST_ROLE: ${DD_ANALYST_ROLE:-Analyst}
+      DD_WARMUP_ROLE: ${DD_WARMUP_ROLE:-Warm-up}
+      DD_ADMIN_NAME: ${DD_ADMIN_NAME:-Admin}
+      # Gunicorn worker processes (Superset's image reads SERVER_WORKER_AMOUNT). One worker runs
+      # a dashboard's chart queries one after another on a single core.
+      SERVER_WORKER_AMOUNT: ${SUPERSET_WORKERS:-4}
+      # Threads per worker; each can hold one metadata and one warehouse connection. Superset
+      # stops at startup when workers x 2 x threads + 43 exceeds POSTGRES_MAX_CONNECTIONS.
+      SERVER_THREADS_AMOUNT: "10"
+      POSTGRES_MAX_CONNECTIONS: ${POSTGRES_MAX_CONNECTIONS:-150}
+      WATCHDOG_ENABLED: ${WATCHDOG_ENABLED:-true}
+      WATCHDOG_INTERVAL: "30"
+      WATCHDOG_FAILURES: "10"
+      # bootstrap.sh upgrades the metadata database and imports dashboards before serving.
+      WATCHDOG_START_SECONDS: "600"
+      WATCHDOG_PROBE_TIMEOUT: "15"
+      WATCHDOG_STOP_SIGNAL: TERM
+      WATCHDOG_KILL_AFTER: "30"
+    secrets:
+      - superset_db_password
+      - superset_secret_key
+      - superset_admin_password
+      - reader_db_password
+      # The shared analyst account's password (analyst_access.py); empty or missing: no account.
+      - superset_analyst_password
+      # The warm-up bot's password (analyst_access.py sets the account up; the refresh's warm-up
+      # signs in with it); missing: no bot, nothing is warmed.
+      - superset_warmup_password
+      # The read-only viewer login's password (viewer_access.py); empty or missing: no account.
+      - superset_viewer_password
+    volumes:
+      - superset_home:/app/superset_home
+      # Chart-data cache shared by every Superset worker (superset_config.py: DATA_CACHE_CONFIG).
+      - superset_data_cache:/app/superset_data_cache
+      # This install's exported dashboards, imported on startup.
+      - ${INSTANCE_DIR:-./instance-example}/superset/assets:/app/assets:ro
+      # The instance's superset folder, for files its scripts read inside the container (such as a
+      # theme to add under Settings > Themes).
+      - ${INSTANCE_DIR:-./instance-example}/superset:/app/instance:ro
+      - ./scripts/watchdog.sh:/scripts/watchdog.sh:ro
+    init: true
+    command: ["/scripts/watchdog.sh",
+              "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8088/health', timeout=5)",
+              "--", "/app/platform/bootstrap.sh"]
+    ports:
+      - "${SUPERSET_BIND_ADDRESS:-127.0.0.1}:${SUPERSET_PORT:-8088}:8088"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8088/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # scripts/test-changed.sh only: profile ci, so `docker compose up` never starts it. Builds the
+  # changed dbt models (state:modified+, deferring to the saved production state) into its own
+  # ci_<id>_* schemas as ci_builder, which can't write production (scripts/create-ci-role.sh).
+  ci:
+    image: data-dashboards/pipelines:test
+    profiles: [ci]
+    # Its own internal network, shared only with postgres; no capabilities, a read-only root
+    # filesystem, and a tmpfs for the dbt copy it builds from.
+    networks: [ci]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    # The same settings-only file as pipelines (source and pack settings, never secrets), so a
+    # dbt var read from the environment builds as in production.
+    env_file:
+      - path: pipelines.env
+        required: true
+    environment:
+      TZ: ${TZ:-UTC}
+      HOME: /tmp
+      PG_HOST: postgres
+      WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+      # dbt_workdir names the root project as production's image does, so ids match its state.
+      DBT_PROJECT_NAME: ${DBT_PROJECT_NAME:-data_dashboards}
+      DBT_CI_SCHEMA: ${DBT_CI_SCHEMA:-}
+      INSTANCE_CODE_DIR: /opt/instance
+    secrets: [ci_db_password]
+    volumes:
+      # The instance folder, read-only, as pipelines has it (devtools/dbt_workdir.py).
+      - ${INSTANCE_DIR:-./instance-example}:/opt/instance:ro
+      - ./pipelines/dbt:/src/dbt:ro
+      - ./pipelines/data_dashboards:/opt/app/data_dashboards:ro
+      - dbt_state:/state:ro
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 1073741824
+
+  backup:
+    <<: *hardening
+    # The pinned postgres image plus Debian's age package (backup/Dockerfile).
+    build:
+      context: ./backup
+    image: data-dashboards/backup:local
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    entrypoint: ["/bin/sh", "/scripts/backup-loop.sh"]
+    environment:
+      TZ: ${TZ:-UTC}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      # The database dumped; dump files are named after it.
+      WAREHOUSE_DB: ${WAREHOUSE_DB:-warehouse}
+      # A shell loop, so no watchdog: a dump that hangs is ended and retried next hour.
+      BACKUP_TIMEOUT_MINUTES: ${BACKUP_TIMEOUT_MINUTES:-120}
+      # Optional encrypted export (README: Encrypted export for remote copies). The folder is
+      # mounted at /export; here BACKUP_EXPORT_DIR only switches the export on.
+      BACKUP_EXPORT_DIR: ${BACKUP_EXPORT_DIR:-}
+      BACKUP_EXPORT_RECIPIENT: ${BACKUP_EXPORT_RECIPIENT:-}
+      BACKUP_EXPORT_EVERY_DAYS: ${BACKUP_EXPORT_EVERY_DAYS:-7}
+      BACKUP_EXPORT_KEEP: ${BACKUP_EXPORT_KEEP:-2}
+    secrets: [postgres_password]
+    volumes:
+      - ./backups:/backups
+      - ${BACKUP_EXPORT_DIR:-./backups/.export-off}:/export
+      - ./scripts/backup-loop.sh:/scripts/backup-loop.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  dagster_db_password:
+    file: ./secrets/dagster_db_password
+  superset_db_password:
+    file: ./secrets/superset_db_password
+  etl_db_password:
+    file: ./secrets/etl_db_password
+  reader_db_password:
+    file: ./secrets/reader_db_password
+  superset_secret_key:
+    file: ./secrets/superset_secret_key
+  superset_admin_password:
+    file: ./secrets/superset_admin_password
+  superset_analyst_password:
+    file: ./secrets/superset_analyst_password
+  superset_warmup_password:
+    file: ./secrets/superset_warmup_password
+  superset_viewer_password:
+    file: ./secrets/superset_viewer_password
+  # The ci_builder role's password (scripts/create-ci-role.sh writes it); only the ci service reads it.
+  ci_db_password:
+    file: ./secrets/ci_db_password
+
+networks:
+  default:
+  # The CI container and postgres only; internal: no route out.
+  ci:
+    internal: true
+
+volumes:
+  pgdata:
+  superset_home:
+  superset_data_cache:
+  dbt_state:

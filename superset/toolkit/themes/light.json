@@ -1,0 +1,25 @@
+{
+  "token": {
+    "colorPrimary": "#0969DA",
+    "colorInfo": "#0969DA",
+    "colorLink": "#0969DA",
+    "colorLinkHover": "#0550AE",
+    "colorLinkActive": "#0550AE",
+    "colorError": "#CF222E",
+    "colorTextBase": "#1F2328",
+    "colorText": "#1F2328",
+    "colorTextHeading": "#1F2328",
+    "colorTextSecondary": "#57606A",
+    "colorTextTertiary": "#57606A",
+    "colorTextDescription": "#57606A",
+    "colorTextPlaceholder": "#6E7781",
+    "colorBgBase": "#FFFFFF",
+    "colorBgContainer": "#FFFFFF",
+    "colorBgElevated": "#FFFFFF",
+    "colorBgLayout": "#F6F8FA",
+    "colorBorder": "#8C959F",
+    "colorBorderSecondary": "#D0D7DE",
+    "fontFamily": "Inter, Helvetica, Arial, sans-serif"
+  },
+  "algorithm": "default"
+}

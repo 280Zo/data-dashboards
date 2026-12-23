@@ -1,0 +1,27 @@
+data_dashboards:
+  target: warehouse
+  outputs:
+    warehouse:
+      type: postgres
+      host: "{{ env_var('PG_HOST', 'postgres') }}"
+      port: "{{ env_var('PG_PORT', '5432') | int }}"
+      dbname: "{{ env_var('WAREHOUSE_DB', 'warehouse') }}"
+      user: "{{ env_var('WAREHOUSE_USER', 'etl') }}"
+      password: "{{ env_var('ETL_DB_PASSWORD') }}"
+      schema: staging
+      threads: "{{ env_var('DBT_THREADS', '4') | int }}"
+      connect_timeout: 15
+    # scripts/test-changed.sh: builds only the changed models into ci_<id>_* schemas, as the
+    # ci_builder role (reads production, writes only its own schemas); generate_schema_name
+    # refuses any other schema. Never used by refreshes.
+    ci:
+      type: postgres
+      host: "{{ env_var('PG_HOST', 'postgres') }}"
+      port: "{{ env_var('PG_PORT', '5432') | int }}"
+      dbname: "{{ env_var('WAREHOUSE_DB', 'warehouse') }}"
+      user: "{{ env_var('CI_DB_USER', 'ci_builder') }}"
+      # DBT_ENV_SECRET_*: dbt scrubs the value from its logs and artifacts.
+      password: "{{ env_var('DBT_ENV_SECRET_CI_DB_PASSWORD', '') }}"
+      schema: "{{ env_var('DBT_CI_SCHEMA', '') }}"
+      threads: 2
+      connect_timeout: 15

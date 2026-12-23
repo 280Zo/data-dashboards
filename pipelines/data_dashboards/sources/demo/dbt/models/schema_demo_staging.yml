@@ -1,0 +1,53 @@
+version: 2
+
+models:
+  - name: stg_demo__teams
+    description: One row per stored version of a demo team (made-up data, sources/demo).
+    columns:
+      - name: team_id
+        data_tests: [not_null]
+  - name: stg_demo__tickets
+    description: >
+      One row per demo ticket, as opened (team, priority, channel, category, a made-up
+      customer). Its lifecycle is in stg_demo__ticket_events.
+    columns:
+      - name: ticket_id
+        data_tests: [not_null, unique]
+      - name: priority
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["low", "normal", "high", "urgent"]
+  - name: stg_demo__ticket_events
+    description: One row per demo ticket event; a reopened ticket is resolved again later.
+    columns:
+      - name: event_id
+        data_tests: [not_null, unique]
+      - name: kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["opened", "assigned", "first_response", "resolved", "reopened"]
+  - name: stg_demo__csat
+    description: One row per answered demo satisfaction survey, scored 1 to 5.
+    columns:
+      - name: survey_id
+        data_tests: [not_null, unique]
+      - name: score
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+unit_tests:
+  - name: demo_tickets_are_staged
+    model: stg_demo__tickets
+    given:
+      - input: source('raw_demo', 'tickets')
+        rows:
+          - {content_hash: h1, natural_id: T-20260101-000, first_fetched_at: "2026-01-02 00:00:00+00",
+             payload: '{"opened_at": "2026-01-01T09:30:00+00:00", "team_id": "billing", "priority": "high", "channel": "chat", "category": "refund", "customer": "Larkspur Bakery"}'}
+    expect:
+      rows:
+        - {ticket_id: T-20260101-000, opened_at: "2026-01-01 09:30:00+00", team_id: billing,
+           priority: high, channel: chat}

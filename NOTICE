@@ -1,0 +1,15 @@
+Data and dashboards
+Copyright 2026 the Data and dashboards authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project runs, and its container images include, third-party software under its own
+licenses. None of it is modified or redistributed in this repository:
+
+- Apache Superset (Apache License 2.0)
+- Dagster and dagster-dbt (Apache License 2.0)
+- dbt-core and dbt-postgres (Apache License 2.0)
+- PostgreSQL (PostgreSQL License)
+- psycopg2 (GNU LGPL v3 with exceptions), used unmodified as a library
+
+The demo source's names and data are made up.

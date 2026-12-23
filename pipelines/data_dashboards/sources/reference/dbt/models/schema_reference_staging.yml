@@ -1,0 +1,136 @@
+version: 2
+
+models:
+  - name: stg_reference__kev
+    columns:
+      - name: cve_id
+        data_tests: [not_null]
+      - name: date_added
+        data_tests: [not_null]
+  - name: stg_reference__epss
+    columns:
+      - name: cve_id
+        data_tests: [not_null]
+      - name: epss
+        data_tests: [not_null]
+      - name: model_version
+        data_tests: [not_null]
+  - name: stg_reference__cwe
+    columns:
+      - name: cwe_id
+        data_tests: [not_null]
+      - name: kind
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["weakness", "category"]
+  - name: stg_reference__owasp
+    columns:
+      - name: category_id
+        data_tests: [not_null]
+      - name: cwe_ids
+        data_tests: [not_null]
+      - name: commit_sha
+        data_tests: [not_null]
+  - name: stg_reference__osv
+    columns:
+      - name: osv_id
+        data_tests: [unique, not_null]
+      - name: is_withdrawn
+        data_tests: [not_null]
+
+unit_tests:
+  - name: reference_kev_is_staged
+    model: stg_reference__kev
+    given:
+      - input: source('raw_reference', 'kev')
+        rows:
+          - {natural_id: CVE-2021-44228, content_hash: a, first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"cveID": "CVE-2021-44228", "dateAdded": "2021-12-10",
+                        "dueDate": "2021-12-24", "knownRansomwareCampaignUse": "Known",
+                        "cwes": ["CWE-20", "CWE-917"]}'}
+          - {natural_id: CVE-2023-0001, content_hash: b, first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"cveID": "CVE-2023-0001", "dateAdded": "2023-01-02", "cwes": []}'}
+    expect:
+      rows:
+        - {cve_id: CVE-2021-44228, date_added: "2021-12-10", due_date: "2021-12-24",
+           known_ransomware_campaign_use: Known, cwe_ids: "CWE-20,CWE-917"}
+        - {cve_id: CVE-2023-0001, date_added: "2023-01-02", due_date: null,
+           known_ransomware_campaign_use: null, cwe_ids: null}
+
+  - name: reference_epss_is_staged
+    model: stg_reference__epss
+    given:
+      - input: source('raw_reference', 'epss')
+        rows:
+          - {natural_id: CVE-2021-44228, content_hash: a, first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"cve": "CVE-2021-44228", "epss": 0.94358, "percentile": 0.9995,
+                        "model_version": "v2025.03.14", "score_date": "2026-12-03T00:00:00+00:00"}'}
+    expect:
+      rows:
+        - {cve_id: CVE-2021-44228, epss: 0.94358, percentile: 0.9995, model_version: v2025.03.14,
+           score_date: "2026-12-03 00:00:00+00"}
+
+  - name: reference_cwe_is_staged
+    model: stg_reference__cwe
+    given:
+      - input: source('raw_reference', 'cwe')
+        rows:
+          - {natural_id: CWE-79, content_hash: a, first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"id": "CWE-79", "kind": "weakness", "name": "XSS", "abstraction": "Base",
+                        "parent_ids": ["CWE-74"], "child_ids": ["CWE-80", "CWE-81"]}'}
+          - {natural_id: CWE-1347, content_hash: b, first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"id": "CWE-1347", "kind": "category", "abstraction": null,
+                        "parent_ids": [], "child_ids": ["CWE-74"]}'}
+    expect:
+      rows:
+        - {cwe_id: CWE-79, kind: weakness, abstraction: Base, parent_ids: CWE-74,
+           child_ids: "CWE-80,CWE-81"}
+        - {cwe_id: CWE-1347, kind: category, abstraction: null, parent_ids: null,
+           child_ids: CWE-74}
+
+  - name: reference_owasp_is_staged
+    model: stg_reference__owasp
+    given:
+      - input: source('raw_reference', 'owasp')
+        rows:
+          - {natural_id: "2025:A01", content_hash: a, first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"category_id": "A01:2025", "edition": "2025", "rank": 1,
+                        "title": "Broken Access Control", "cwe_ids": ["CWE-22", "CWE-23"],
+                        "commit_sha": "0123456789abcdef0123456789abcdef01234567"}'}
+    expect:
+      rows:
+        - {category_key: "2025:A01", category_id: "A01:2025", rank: 1,
+           title: Broken Access Control, cwe_ids: "CWE-22,CWE-23",
+           commit_sha: 0123456789abcdef0123456789abcdef01234567}
+
+  - name: reference_osv_is_staged
+    model: stg_reference__osv
+    given:
+      - input: source('raw_reference', 'osv')
+        rows:
+          - {natural_id: GHSA-jfh8-c2jp-5v3q, scope_id: Maven, content_hash: a,
+             first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"id": "GHSA-jfh8-c2jp-5v3q", "aliases": ["CVE-2021-44228"],
+                        "modified": "2026-11-20T00:00:00Z",
+                        "withdrawn": null, "cwe_ids": ["CWE-20", "CWE-917"],
+                        "packages": [{"ecosystem": "Maven",
+                                      "name": "org.apache.logging.log4j:log4j-core"}]}'}
+          - {natural_id: PYSEC-2023-9, scope_id: PyPI, content_hash: b,
+             first_fetched_at: "2026-12-03 03:00:00+00",
+             payload: '{"id": "PYSEC-2023-9", "aliases": [],
+                        "withdrawn": "2026-01-05T00:00:00Z", "cwe_ids": [], "packages": []}'}
+          # The same advisory read later from another ecosystem's older copy: not kept.
+          - {natural_id: GHSA-jfh8-c2jp-5v3q, scope_id: npm, content_hash: c,
+             first_fetched_at: "2026-12-04 03:00:00+00",
+             payload: '{"id": "GHSA-jfh8-c2jp-5v3q", "aliases": ["CVE-2021-44228"],
+                        "modified": "2026-11-01T00:00:00Z", "withdrawn": null,
+                        "cwe_ids": ["CWE-20"], "packages": []}'}
+    expect:
+      rows:
+        - {osv_id: GHSA-jfh8-c2jp-5v3q, ecosystem: Maven, aliases: CVE-2021-44228,
+           is_withdrawn: false, withdrawn_at: null, cwe_ids: "CWE-20,CWE-917",
+           package_names: "org.apache.logging.log4j:log4j-core"}
+        - {osv_id: PYSEC-2023-9, ecosystem: PyPI, aliases: null, is_withdrawn: true,
+           withdrawn_at: "2026-01-05 00:00:00+00", cwe_ids: null, package_names: null}

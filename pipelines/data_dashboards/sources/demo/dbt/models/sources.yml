@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: raw_demo
+    schema: raw_demo
+    tables:
+      - name: teams
+      - name: tickets
+      - name: ticket_events
+      - name: csat

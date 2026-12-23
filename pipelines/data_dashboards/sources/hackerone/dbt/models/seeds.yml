@@ -1,0 +1,19 @@
+version: 2
+
+seeds:
+  - name: asset_map
+    description: >
+      Hand-maintained map from HackerOne assets/URL patterns to services, repos and cloud
+      projects (scanner_projects: the cloud scanner's project names).
+      Improves cross-tool correlation confidence. Repos and projects are semicolon-separated.
+    config:
+      column_types:
+        h1_asset_pattern: text
+        service: text
+        repos: text
+        scanner_projects: text
+        notes: text
+    columns:
+      - name: h1_asset_pattern
+        data_tests: [not_null, unique]
+

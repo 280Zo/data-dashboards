@@ -1,0 +1,79 @@
+"""@@title@@: collects one dataset, items, into raw_@@name@@.items on every refresh. Made by
+scripts/new-source; fill in fetch() (and is_configured() once it needs credentials).
+
+Every refresh stores only what changed (raw_store compares content hashes) and records which
+items the listing held (presence), so history and deletions are kept for you."""
+
+import dagster as dg
+
+from data_dashboards.framework.db import warehouse
+from data_dashboards.framework.presence import record_listing
+from data_dashboards.framework.raw_store import raw_rows, store_raw
+from data_dashboards.framework.runs import collection_run
+
+SOURCE = "@@name@@"
+DATASET = "items"
+SCOPE = "@@name@@"
+_DEPS = [dg.AssetKey(["ops", "collection_runs"]), dg.AssetKey(["observations", "presence_events"])]
+
+
+def is_configured() -> bool:
+    """Whether the source can run. Once it needs credentials, list them in source.toml
+    (secrets) and check them here with data_dashboards.framework.secrets.read_source_secret
+    (catch SecretError); never print or log a value."""
+    return True
+
+
+def fetch() -> list[dict]:
+    """Every item the source holds now, each a dict with a stable "id". Replace this example
+    with calls to the service; data_dashboards.framework.http has a client with retries and
+    rate limits."""
+    return [{"id": "example-1", "name": "An example item", "status": "open"},
+            {"id": "example-2", "name": "Another example item", "status": "closed"}]
+
+
+def collect(conn, run_id: str) -> dict:
+    """One collection run: fetch, store what's new, record the listing (complete: an item
+    missing from it is recorded as gone)."""
+    with collection_run(conn, run_id, SOURCE, DATASET) as run:
+        rows = list(raw_rows(DATASET, fetch(), lambda r: r["id"], run_id, scope_id=SCOPE))
+        run.records_seen = len(rows)
+        run.records_new = store_raw(conn, SOURCE, DATASET, rows)
+        record_listing(conn, run_id=run_id, source=SOURCE, dataset=DATASET, scope_id=SCOPE,
+                       current={r["natural_id"]: r["content_hash"] for r in rows},
+                       complete=True)
+    return {"seen": run.records_seen, "new": run.records_new}
+
+
+@dg.multi_asset(
+    name="@@name@@_collect",
+    group_name="@@name@@",
+    pool="source_@@name@@",
+    specs=[dg.AssetSpec(["raw_@@name@@", DATASET], deps=_DEPS, group_name="@@name@@")],
+    description="Collect @@title@@'s items into raw history.",
+)
+def @@name@@_collect(context: dg.AssetExecutionContext):
+    run_id = context.run.run_id
+    if not is_configured():
+        context.log.info("@@name@@ is not configured; skipping.")
+        with warehouse() as conn, collection_run(conn, run_id, SOURCE, "all") as run:
+            run.status_override, run.error_class = "skipped", "not_configured"
+        yield dg.MaterializeResult(asset_key=["raw_@@name@@", DATASET],
+                                   metadata={"configured": False})
+        return
+    result, status = {}, "success"
+    try:
+        with warehouse() as conn:
+            result = collect(conn, run_id)
+    except Exception as exc:
+        # collection_run recorded it in ops.collection_runs; raising would skip dbt for
+        # every source. Log the error's type only: its text could hold a secret.
+        context.log.error(f"@@name@@ collection failed ({type(exc).__name__})")
+        status = "failure"
+    yield dg.MaterializeResult(
+        asset_key=["raw_@@name@@", DATASET],
+        metadata={"configured": True, "status": status,
+                  "records_seen": result.get("seen", 0), "records_new": result.get("new", 0)})
+
+
+ASSETS = [@@name@@_collect]

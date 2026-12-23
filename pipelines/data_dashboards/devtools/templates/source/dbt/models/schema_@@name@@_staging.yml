@@ -1,0 +1,8 @@
+version: 2
+
+models:
+  - name: stg_@@name@@__items
+    description: One row per stored version of an item from @@title@@.
+    columns:
+      - name: item_id
+        data_tests: [not_null]

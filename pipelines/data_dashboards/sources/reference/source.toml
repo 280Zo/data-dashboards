@@ -1,0 +1,28 @@
+name = "reference"
+title = "Reference catalogs (CISA KEV, EPSS, CWE with OWASP Top 10 2025, OSV)"
+assets_module = "assets"
+raw_schema = "raw_reference"
+pool = "source_reference"
+# REFERENCE_HOUR: hour (0..23, TZ) the daily reference job starts.
+schedule = { kind = "daily", hour_setting = "REFERENCE_HOUR", default_hour = 3, job = "reference" }
+migrations = "migrations"
+dbt_package = "dbt"
+
+# An install that applied this legacy (shared-folder) migration records the baseline without
+# running it.
+[replaces]
+"0000_reference_baseline" = ["0011_reference"]
+
+[[settings]]
+name = "REFERENCE_DATASETS"
+default = ""
+help = """Public catalogs used to label findings; README.md says what each holds and gives the \
+attribution and license notes. Which catalogs to load, comma-separated: kev, epss, cwe, owasp, \
+osv. Empty means all five; "none" loads none. One left out is recorded as skipped / \
+turned_off."""
+[[settings]]
+name = "REFERENCE_OSV_ECOSYSTEMS"
+default = ""
+help = """OSV ecosystems to read, comma-separated (OSV's own names). Empty means npm, Maven, \
+PyPI, Go, NuGet, RubyGems: the lock files behind our findings. Also accepted: crates.io, \
+Packagist, Pub, Hex. Each one's first load downloads its whole archive (npm: about 230 MB)."""

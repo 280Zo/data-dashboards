@@ -1,0 +1,96 @@
+version: 2
+
+models:
+  - name: stg_github__repositories
+    description: >
+      One row per stored version of a GitHub repository. repository_id is GitHub's id, so a
+      rename or transfer is a new version of the same repository; repo_key is the lowercased
+      full name (owner/name) used to match other tools' repositories.
+    columns:
+      - name: repository_id
+        data_tests: [not_null]
+      - name: full_name
+        data_tests: [not_null]
+  - name: stg_github__pull_requests
+    description: >
+      One row per stored version of a pull request (no title, body or labels are collected).
+      state is open or closed; a merged pull request is closed with merged_at set.
+    columns:
+      - name: pull_request_id
+        data_tests: [not_null]
+      - name: repository_id
+        data_tests: [not_null]
+      - name: state
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["open", "closed"]
+  - name: stg_github__commits
+    description: >
+      One row per default-branch commit per repository (commits don't change). Logins only:
+      messages, names and email addresses are never collected.
+    columns:
+      - name: sha
+        data_tests: [not_null]
+      - name: repository_id
+        data_tests: [not_null]
+unit_tests:
+  - name: github_repositories_are_staged
+    model: stg_github__repositories
+    given:
+      - input: source('raw_github', 'repositories')
+        rows:
+          - {natural_id: "5", content_hash: a, first_fetched_at: "2026-12-08 12:00:00+00",
+             payload: '{"id": 5, "name": "App", "full_name": "Acme/App", "default_branch": "main",
+                        "archived": true, "disabled": false, "fork": false,
+                        "visibility": "private", "created_at": "2024-01-01T00:00:00Z",
+                        "pushed_at": "2026-12-08T10:00:00Z",
+                        "updated_at": "2026-12-08T11:00:00Z"}'}
+          - {natural_id: "6", content_hash: b, first_fetched_at: "2026-12-08 12:00:00+00",
+             payload: '{"id": 6, "name": "empty", "full_name": "acme/empty",
+                        "default_branch": null, "pushed_at": null}'}
+    expect:
+      rows:
+        - {repository_id: 5, full_name: Acme/App, repo_key: acme/app, default_branch: main,
+           is_archived: true, is_disabled: false, is_fork: false, visibility: private,
+           pushed_at: "2026-12-08 10:00:00+00", observed_at: "2026-12-08 12:00:00+00"}
+        - {repository_id: 6, full_name: acme/empty, repo_key: acme/empty, default_branch: null,
+           is_archived: false, is_disabled: false, is_fork: false, visibility: null,
+           pushed_at: null, observed_at: "2026-12-08 12:00:00+00"}
+
+  - name: github_pull_requests_are_staged
+    model: stg_github__pull_requests
+    given:
+      - input: source('raw_github', 'pull_requests')
+        rows:
+          - {natural_id: "11", scope_id: "5", content_hash: a,
+             first_fetched_at: "2026-12-08 12:00:00+00",
+             payload: '{"id": 11, "number": 3, "repository_id": 5, "state": "closed",
+                        "draft": false, "created_at": "2026-12-01T00:00:00Z",
+                        "updated_at": "2026-12-02T00:00:00Z",
+                        "closed_at": "2026-12-02T00:00:00Z", "merged_at": "2026-12-02T00:00:00Z",
+                        "merge_commit_sha": "m1", "base_ref": "main", "head_ref": "f",
+                        "user_login": "dependabot[bot]"}'}
+    expect:
+      rows:
+        - {pull_request_id: 11, number: 3, repository_id: 5, state: closed, is_draft: false,
+           is_merged: true, created_at: "2026-12-01 00:00:00+00",
+           merged_at: "2026-12-02 00:00:00+00", merge_commit_sha: m1, base_ref: main,
+           user_login: "dependabot[bot]", is_bot: true}
+
+  - name: github_commits_are_staged
+    model: stg_github__commits
+    given:
+      - input: source('raw_github', 'commits')
+        rows:
+          - {natural_id: "5:abc", scope_id: "5", content_hash: a,
+             first_fetched_at: "2026-12-08 12:00:00+00",
+             payload: '{"sha": "abc", "repository_id": 5, "author_date": "2026-12-01T00:00:00Z",
+                        "committer_date": "2026-12-01T01:00:00Z", "author_login": "dev1",
+                        "committer_login": "web-flow", "parent_count": 2}'}
+    expect:
+      rows:
+        - {repository_id: 5, sha: abc, author_date: "2026-12-01 00:00:00+00",
+           committer_date: "2026-12-01 01:00:00+00", author_login: dev1,
+           committer_login: web-flow, parent_count: 2, is_merge: true}
+

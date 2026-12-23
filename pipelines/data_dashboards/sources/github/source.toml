@@ -1,0 +1,35 @@
+name = "github"
+title = "GitHub (repositories, pull requests, commits)"
+assets_module = "assets"
+raw_schema = "raw_github"
+pool = "source_github"
+schedule = { kind = "interval" }
+migrations = "migrations"
+dbt_package = "dbt"
+secrets = ["github_app_id", "github_installation_id", "github_app_private_key"]
+
+# An install that applied this legacy (shared-folder) migration records the baseline without
+# running it.
+[replaces]
+"0000_github_baseline" = ["0013_github"]
+
+[[settings]]
+name = "GITHUB_ORG"
+default = ""
+help = """The org's login name (letters, digits and '-', at most 39), the org the read-only \
+GitHub App is installed on. Collects repositories, pull requests and default-branch commits (no \
+commit messages, names or email addresses). Empty keeps GitHub off."""
+[[settings]]
+name = "GITHUB_BACKFILL_MONTHS"
+default = "12"
+help = "How many months back the first pull goes (1..60)."
+[[settings]]
+name = "GITHUB_COLLECT_MINUTES_PER_RUN"
+default = "20"
+help = """Minutes GitHub's collection may take per refresh, 5..150. Updates come first, then the \
+first pull of repositories not pulled yet; whatever is left (even within one repository's \
+listing) carries on next refresh. A stop for time is not a failure."""
+[[settings]]
+name = "GITHUB_REFRESH_INTERVAL_MINUTES"
+default = ""
+help = "Minutes between GitHub collections; empty means REFRESH_INTERVAL_MINUTES."

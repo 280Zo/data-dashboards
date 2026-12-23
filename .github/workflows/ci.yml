@@ -1,0 +1,127 @@
+# Checks every push and pull request; the demo smoke test also runs on main and nightly. No
+# secrets are used, the token only reads, and every action is pinned by commit SHA (the release
+# in the comment).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version: "0.17.8"
+          args: check
+
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the test image
+        run: docker build --target test -t dd-ci/pipelines:test pipelines
+      - name: Unit tests (toolkit and pack page tests included)
+        run: >
+          docker run --rm --tmpfs /tmp:rw,exec,size=1g
+          -v "$PWD:/repo:ro" -e REPO_ROOT=/repo
+          -v "$PWD/pipelines/data_dashboards:/opt/app/data_dashboards:ro"
+          -v "$PWD/pipelines/tests:/opt/app/tests:ro"
+          dd-ci/pipelines:test
+          pytest -q -p no:cacheprovider tests --ignore=tests/integration
+
+  dbt-parse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sources: demo
+            packs: demo
+          - sources: github,hackerone,reference
+            packs: pipeline_health
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the test image
+        run: docker build --target test -t dd-ci/pipelines:test pipelines
+      - name: dbt deps and parse with ${{ matrix.sources }} / ${{ matrix.packs }}
+        env:
+          SOURCES: ${{ matrix.sources }}
+          PACKS: ${{ matrix.packs }}
+        run: >
+          docker run --rm --tmpfs /tmp:rw,exec,size=1g
+          -e ENABLED_SOURCES="$SOURCES" -e ENABLED_PACKS="$PACKS"
+          -e ETL_DB_PASSWORD=parse-only -v "$PWD:/repo:ro"
+          dd-ci/pipelines:test sh -euc '
+          project=$(python -m data_dashboards.devtools.dbt_workdir /tmp /repo/pipelines/dbt /repo/instance-example/seeds);
+          cd "$project";
+          dbt deps --profiles-dir . --no-send-anonymous-usage-stats;
+          dbt parse --profiles-dir . --no-send-anonymous-usage-stats'
+
+  shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Script tests that need no running stack
+        run: |
+          for t in test-go-live test-test-changed test-check-publishable test-setup-demo \
+                   test-demo-smoke; do
+            echo "== $t"
+            scripts/$t.sh
+          done
+      - name: Generated files are current
+        run: scripts/sync --check
+
+  publish-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Nothing install-specific, now or in history
+        run: scripts/check-publishable.sh --history-folders
+
+  demo-smoke:
+    if: github.event_name != 'pull_request'
+    needs: [lint, unit, dbt-parse, shell]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: The demo end to end, as its own compose project
+        run: scripts/demo-smoke.sh

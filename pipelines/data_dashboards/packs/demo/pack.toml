@@ -1,0 +1,8 @@
+name = "demo"
+title = "Demo support desk (three example pages on the demo source's made-up tickets)"
+# An example of a whole pack: dbt marts over a source's staging views, a forecast series and
+# three pages. Its pages are baked into the Superset image at /app/packs/demo/dashboards.
+requires_sources = ["demo"]
+dbt_package = "dbt"
+forecast_series = "forecast_series:SERIES"
+dashboards = "dashboards"

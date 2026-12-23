@@ -1,0 +1,53 @@
+storage:
+  postgres:
+    postgres_db:
+      hostname: postgres
+      port: 5432
+      db_name: dagster
+      username: dagster
+      password:
+        env: DAGSTER_PG_PASSWORD
+
+concurrency:
+  runs:
+    max_concurrent_runs: 2
+    tag_concurrency_limits:
+      - key: dd/job
+        value: refresh
+        limit: 1
+      # Refresh and reference runs both write the warehouse and the reference job reads
+      # staging that dbt rebuilds: one at a time, in queue order (no job can starve the other).
+      - key: dd/warehouse-writer
+        value: "1"
+        limit: 1
+  pools:
+    # Each source declares pool "source_<name>": one request stream per vendor at a time.
+    default_limit: 1
+
+run_monitoring:
+  enabled: true
+  start_timeout_seconds: 180
+  # 24 hours from the run's start, by the clock: sleep counts, so a run carries on after a
+  # sleep of up to about 20 hours (a full run can take 3 hours or more). Hung Scanner requests are
+  # stopped by the collector's 5-minute deadline, and its 2.5-hour budget doesn't count sleep;
+  # a hang elsewhere (a database lock, dbt) now holds its pool for up to 24 hours.
+  max_runtime_seconds: 86400
+  # Free pool slots still held by a run 5 minutes after it ended (failed, cancelled or killed),
+  # so it can't block every later run of that source. Dagster never frees them otherwise.
+  free_slots_after_run_end_seconds: 300
+  # A run stuck in CANCELING (its worker didn't stop) is marked failed after 3 minutes.
+  # Dagster's default, set so a change to it is a visible decision. Runs a restart left
+  # without a worker are failed at once by data_dashboards.startup instead.
+  cancel_timeout_seconds: 180
+
+retention:
+  schedule:
+    purge_after_days: 90
+  sensor:
+    purge_after_days:
+      skipped: 7
+      failure: 30
+      success: 30
+
+telemetry:
+  enabled: false

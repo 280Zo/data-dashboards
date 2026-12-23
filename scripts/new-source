@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# A new source in this install's own folder (INSTANCE_DIR in .env), from the platform's
+# template: scripts/new-source <name> ["<Title>"]. It runs as made (two example items) and
+# passes its own tests; its README says what to fill in. Never overwrites anything.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo 'usage: scripts/new-source <name> ["<Title>"]' >&2
+    exit 2
+fi
+instance=$(PYTHONPATH=pipelines python3 -m data_dashboards.devtools.golive instance-dir) || exit 2
+if [[ "$instance" == "$PWD/instance-example" ]]; then
+    echo "new-source: INSTANCE_DIR isn't set; your sources belong in your own folder, not in" \
+         "instance-example (see instance-example/README.md)" >&2
+    exit 2
+fi
+mkdir -p "$instance/sources"
+PYTHONPATH=pipelines exec python3 -m data_dashboards.devtools.scaffold "$instance/sources" "$@"

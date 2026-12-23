@@ -1,0 +1,13 @@
+version: 2
+
+sources:
+  - name: raw_reference
+    schema: raw_reference
+    tables:
+      - name: kev
+      - name: epss
+      - name: cwe
+      - name: owasp
+      - name: osv
+
+  # Written by the hackerone_collect asset; one row per distinct payload, never updated.

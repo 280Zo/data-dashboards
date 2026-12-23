@@ -1,0 +1,41 @@
+name: data_dashboards
+version: "0.1.0"
+config-version: 2
+profile: data_dashboards
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+test-paths: ["tests"]
+target-path: target
+clean-targets: ["target", "dbt_packages"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  # A pack's own vars are in its package (packs/<name>/dbt/dbt_project.yml).
+  # Longest a model's or seed's statements may run before they fail (a Postgres duration).
+  # At least 10 times every build (slowest: core.findings, about 70 s). A model that needs
+  # longer can set meta.statement_timeout in its schema file. Read through the macro
+  # dbt_statement_timeout(), which checks it.
+  dbt_statement_timeout: "15min"
+
+models:
+  data_dashboards:
+    # Runs inside each model's transaction, so it covers the CREATE ... AS SELECT and the
+    # post-hooks. Tests run no hooks; the dbt step gives every dbt connection the same var as
+    # a session timeout (PGOPTIONS, data_dashboards/definitions.py: dbt_session_timeout).
+    +pre-hook: "set local statement_timeout = '{{ dbt_statement_timeout() }}'"
+    # Staging models live in each source's own package (sources/<name>/dbt) and a pack's
+    # models in the pack's (packs/<name>/dbt), all listed in packages.yml. The root keeps the
+    # platform's own marts: source health, refresh history and dashboard markers.
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  data_dashboards:
+    +pre-hook: "set local statement_timeout = '{{ dbt_statement_timeout() }}'"
+    +schema: reference

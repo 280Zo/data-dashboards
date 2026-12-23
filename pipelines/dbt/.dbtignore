@@ -1,0 +1,8 @@
+# Stray files in the instance's seeds folder, which is mounted live. dbt never reads them;
+# the dbt step warns about the odd names (unknown_seeds in data_dashboards/definitions.py).
+# Dotfiles (macOS ._x.csv) and drafts:
+seeds/.*
+seeds/*.draft.csv
+# Names that aren't letters, digits and _ before .csv (copies, -old, spaces, non-ASCII):
+seeds/*[!A-Za-z0-9_.]*
+seeds/*.*.csv

@@ -1,0 +1,30 @@
+version: 2
+
+sources:
+  - name: raw_hackerone
+    schema: raw_hackerone
+    tables:
+      - name: programs
+      - name: structured_scopes
+      - name: weaknesses
+      - name: swag
+      - name: thanks
+      - name: reporters
+      - name: allowed_reporters
+      - name: allowed_reporters_history
+      - name: audit_log
+      - name: cve_requests
+      - name: campaigns
+      - name: bounty_table
+      - name: scope_exclusions
+      - name: triage_reviews
+      - name: common_responses
+      - name: hacker_invitations
+      - name: members
+      - name: integrations
+      - name: billing_balance
+      - name: billing_transactions
+      - name: activities
+      - name: reports
+      - name: report_listings
+      - name: bounty_suggestions

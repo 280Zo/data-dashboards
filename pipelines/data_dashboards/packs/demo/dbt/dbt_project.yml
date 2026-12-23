@@ -1,0 +1,18 @@
+# The demo pack's dbt package: one row per ticket in core, and the marts its pages read. Listed
+# in pipelines/dbt/packages.yml by scripts/sync; built when the pack is enabled.
+name: demo_pack
+version: "0.1.0"
+config-version: 2
+
+model-paths: ["models"]
+
+models:
+  demo_pack:
+    # As the root project: every statement runs under the dbt statement timeout.
+    +pre-hook: "set local statement_timeout = '{{ dbt_statement_timeout() }}'"
+    core:
+      +schema: core
+      +materialized: table
+    marts:
+      +schema: marts
+      +materialized: table

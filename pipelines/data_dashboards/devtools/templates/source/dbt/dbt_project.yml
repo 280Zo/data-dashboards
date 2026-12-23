@@ -1,0 +1,14 @@
+# @@title@@'s dbt package: its raw_@@name@@ source and staging views. Built by every refresh
+# while the source is enabled.
+name: @@name@@
+version: "0.1.0"
+config-version: 2
+
+model-paths: ["models"]
+
+models:
+  @@name@@:
+    # Every statement runs under the platform's dbt statement timeout.
+    +pre-hook: "set local statement_timeout = '{{ dbt_statement_timeout() }}'"
+    +schema: staging
+    +materialized: view

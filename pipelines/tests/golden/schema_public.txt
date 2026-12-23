@@ -1,0 +1,536 @@
+table marts.dashboard_data_generation
+  column 1 id integer not null default 1
+  column 2 generation text not null
+  column 3 set_at timestamp with time zone not null default now()
+  constraint dashboard_data_generation_id_check CHECK ((id = 1))
+  constraint dashboard_data_generation_pkey PRIMARY KEY (id)
+  index dashboard_data_generation_pkey CREATE UNIQUE INDEX dashboard_data_generation_pkey ON marts.dashboard_data_generation USING btree (id)
+table marts.forecast_backtests
+  column 1 series_id text not null
+  column 2 origin_period date not null
+  column 3 target_period date not null
+  column 4 actual integer not null
+  column 5 lower integer not null
+  column 6 upper integer not null
+  column 7 inside boolean not null
+  constraint forecast_backtests_pkey PRIMARY KEY (series_id, target_period)
+  index forecast_backtests_pkey CREATE UNIQUE INDEX forecast_backtests_pkey ON marts.forecast_backtests USING btree (series_id, target_period)
+table marts.forecast_ranges
+  column 1 made_at timestamp with time zone not null
+  column 2 series_id text not null
+  column 3 origin_period date
+  column 4 target_period date not null
+  column 5 grain text not null
+  column 6 interval_level numeric not null
+  column 7 lower numeric
+  column 8 upper numeric
+  column 9 lower_with_prior numeric
+  column 10 upper_with_prior numeric
+  column 11 prior_id text
+  column 12 window_periods integer not null
+  column 13 window_events integer
+  column 14 window_trials integer
+  column 15 backtest_inside integer
+  column 16 backtest_origins integer
+  column 17 status text not null
+  column 18 note text not null
+  constraint forecast_ranges_pkey PRIMARY KEY (series_id)
+  index forecast_ranges_pkey CREATE UNIQUE INDEX forecast_ranges_pkey ON marts.forecast_ranges USING btree (series_id)
+table marts.forecast_readiness
+  column 1 series_id text not null
+  column 2 grain text not null
+  column 3 periods_have integer not null
+  column 4 periods_needed integer not null
+  column 5 earliest_ready date
+  column 6 status text not null
+  column 7 reason text not null
+  constraint forecast_readiness_pkey PRIMARY KEY (series_id)
+  index forecast_readiness_pkey CREATE UNIQUE INDEX forecast_readiness_pkey ON marts.forecast_readiness USING btree (series_id)
+table observations.presence_events
+  column 1 id bigint not null default nextval('observations.presence_events_id_seq'::regclass)
+  column 2 run_id text not null
+  column 3 source text not null
+  column 4 dataset text not null
+  column 5 scope_id text not null
+  column 6 natural_id text not null
+  column 7 event text not null
+  column 8 content_hash text
+  column 9 event_at timestamp with time zone not null default now()
+  constraint presence_events_event_check CHECK ((event = ANY (ARRAY['appeared'::text, 'changed'::text, 'disappeared'::text])))
+  constraint presence_events_pkey PRIMARY KEY (id)
+  index presence_events_lookup CREATE INDEX presence_events_lookup ON observations.presence_events USING btree (source, dataset, scope_id, natural_id, id DESC)
+  index presence_events_pkey CREATE UNIQUE INDEX presence_events_pkey ON observations.presence_events USING btree (id)
+table observations.record_availability
+  column 1 id bigint not null default nextval('observations.record_availability_id_seq'::regclass)
+  column 2 run_id text not null
+  column 3 source text not null
+  column 4 dataset text not null
+  column 5 scope_id text not null
+  column 6 natural_id text not null
+  column 7 status text not null
+  column 8 http_status integer
+  column 9 detail text
+  column 10 observed_at timestamp with time zone not null default now()
+  constraint record_availability_pkey PRIMARY KEY (id)
+  constraint record_availability_status_check CHECK ((status = ANY (ARRAY['available'::text, 'unavailable'::text])))
+  index record_availability_lookup CREATE INDEX record_availability_lookup ON observations.record_availability USING btree (source, dataset, scope_id, natural_id, id DESC)
+  index record_availability_pkey CREATE UNIQUE INDEX record_availability_pkey ON observations.record_availability USING btree (id)
+table observations.scope_listings
+  column 1 id bigint not null default nextval('observations.scope_listings_id_seq'::regclass)
+  column 2 run_id text not null
+  column 3 source text not null
+  column 4 dataset text not null
+  column 5 scope_id text not null
+  column 6 listed_at timestamp with time zone not null default now()
+  column 7 complete boolean not null
+  column 8 record_count integer not null
+  column 9 scope_scanned_at timestamp with time zone
+  column 10 scope_removed boolean
+  column 11 confirmed_at timestamp with time zone
+  column 12 confirmed_run_id text
+  column 13 confirmations integer not null default 0
+  constraint scope_listings_pkey PRIMARY KEY (id)
+  constraint scope_listings_run_id_source_dataset_scope_id_key UNIQUE (run_id, source, dataset, scope_id)
+  index scope_listings_latest CREATE INDEX scope_listings_latest ON observations.scope_listings USING btree (source, dataset, scope_id, id DESC)
+  index scope_listings_pkey CREATE UNIQUE INDEX scope_listings_pkey ON observations.scope_listings USING btree (id)
+  index scope_listings_run_id_source_dataset_scope_id_key CREATE UNIQUE INDEX scope_listings_run_id_source_dataset_scope_id_key ON observations.scope_listings USING btree (run_id, source, dataset, scope_id)
+table ops.collection_runs
+  column 1 id bigint not null default nextval('ops.collection_runs_id_seq'::regclass)
+  column 2 run_id text not null
+  column 3 source text not null
+  column 4 dataset text not null
+  column 5 status text not null
+  column 6 started_at timestamp with time zone not null default now()
+  column 7 ended_at timestamp with time zone
+  column 8 requests integer not null default 0
+  column 9 retries integer not null default 0
+  column 10 http_429 integer not null default 0
+  column 11 http_errors integer not null default 0
+  column 12 records_seen integer not null default 0
+  column 13 records_new integer not null default 0
+  column 14 error_class text
+  constraint collection_runs_pkey PRIMARY KEY (id)
+  constraint collection_runs_run_id_source_dataset_key UNIQUE (run_id, source, dataset)
+  constraint collection_runs_status_check CHECK ((status = ANY (ARRAY['running'::text, 'success'::text, 'failure'::text, 'skipped'::text])))
+  index collection_runs_pkey CREATE UNIQUE INDEX collection_runs_pkey ON ops.collection_runs USING btree (id)
+  index collection_runs_run_id_source_dataset_key CREATE UNIQUE INDEX collection_runs_run_id_source_dataset_key ON ops.collection_runs USING btree (run_id, source, dataset)
+table ops.dashboard_warmup_runs
+  column 1 id bigint not null default nextval('ops.dashboard_warmup_runs_id_seq'::regclass)
+  column 2 run_id text not null
+  column 3 status text not null
+  column 4 dashboards integer not null default 0
+  column 5 charts integer not null default 0
+  column 6 warmed integer not null default 0
+  column 7 failed integer not null default 0
+  column 8 skipped integer not null default 0
+  column 9 sampled integer not null default 0
+  column 10 cache_hits integer not null default 0
+  column 11 seconds numeric(8,1)
+  column 12 detail text
+  column 13 recorded_at timestamp with time zone not null default now()
+  constraint dashboard_warmup_runs_pkey PRIMARY KEY (id)
+  constraint dashboard_warmup_runs_status_check CHECK ((status = ANY (ARRAY['success'::text, 'partial'::text, 'failed'::text, 'uncached'::text, 'not_public'::text, 'no_bundle'::text, 'error'::text])))
+  index dashboard_warmup_runs_pkey CREATE UNIQUE INDEX dashboard_warmup_runs_pkey ON ops.dashboard_warmup_runs USING btree (id)
+table ops.github_repository_activity
+  column 1 repository_id bigint not null
+  column 2 pushed_at timestamp with time zone
+  column 3 updated_at timestamp with time zone
+  column 4 listed_at timestamp with time zone not null
+  column 5 run_id text not null
+  constraint github_repository_activity_pkey PRIMARY KEY (repository_id)
+  index github_repository_activity_pkey CREATE UNIQUE INDEX github_repository_activity_pkey ON ops.github_repository_activity USING btree (repository_id)
+table ops.parent_refusals
+  column 1 source text not null
+  column 2 dataset text not null
+  column 3 parent_id text not null
+  column 4 consecutive_refusals integer not null
+  column 5 last_error text
+  column 6 last_run_id text not null
+  column 7 updated_at timestamp with time zone not null default now()
+  column 8 permanent_since timestamp with time zone
+  constraint parent_refusals_pkey PRIMARY KEY (source, dataset, parent_id)
+  index parent_refusals_pkey CREATE UNIQUE INDEX parent_refusals_pkey ON ops.parent_refusals USING btree (source, dataset, parent_id)
+table ops.refresh_runs
+  column 1 run_id text not null
+  column 2 job_name text not null
+  column 3 status text not null
+  column 4 started_at timestamp with time zone
+  column 5 ended_at timestamp with time zone not null
+  column 6 recorded_at timestamp with time zone not null default now()
+  constraint refresh_runs_pkey PRIMARY KEY (run_id)
+  constraint refresh_runs_status_check CHECK ((status = ANY (ARRAY['success'::text, 'degraded'::text, 'failure'::text, 'canceled'::text])))
+  index refresh_runs_pkey CREATE UNIQUE INDEX refresh_runs_pkey ON ops.refresh_runs USING btree (run_id)
+table ops.schema_drift
+  column 1 id bigint not null default nextval('ops.schema_drift_id_seq'::regclass)
+  column 2 source text not null
+  column 3 dataset text not null
+  column 4 detected_at timestamp with time zone not null default now()
+  column 5 change jsonb not null
+  constraint schema_drift_pkey PRIMARY KEY (id)
+  index schema_drift_pkey CREATE UNIQUE INDEX schema_drift_pkey ON ops.schema_drift USING btree (id)
+table ops.schema_migrations
+  column 1 version text not null
+  column 2 applied_at timestamp with time zone not null default now()
+  constraint schema_migrations_pkey PRIMARY KEY (version)
+  index schema_migrations_pkey CREATE UNIQUE INDEX schema_migrations_pkey ON ops.schema_migrations USING btree (version)
+table ops.source_cursors
+  column 1 source text not null
+  column 2 cursor_key text not null
+  column 3 value text not null
+  column 4 updated_at timestamp with time zone not null default now()
+  constraint source_cursors_pkey PRIMARY KEY (source, cursor_key)
+  index source_cursors_pkey CREATE UNIQUE INDEX source_cursors_pkey ON ops.source_cursors USING btree (source, cursor_key)
+table raw_github.commits
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint commits_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index commits_natural_id_idx CREATE INDEX commits_natural_id_idx ON raw_github.commits USING btree (natural_id, first_fetched_at DESC)
+  index commits_pkey CREATE UNIQUE INDEX commits_pkey ON raw_github.commits USING btree (content_hash, first_fetched_at)
+table raw_github.pull_requests
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint pull_requests_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index pull_requests_natural_id_idx CREATE INDEX pull_requests_natural_id_idx ON raw_github.pull_requests USING btree (natural_id, first_fetched_at DESC)
+  index pull_requests_pkey CREATE UNIQUE INDEX pull_requests_pkey ON raw_github.pull_requests USING btree (content_hash, first_fetched_at)
+table raw_github.repositories
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint repositories_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index repositories_natural_id_idx CREATE INDEX repositories_natural_id_idx ON raw_github.repositories USING btree (natural_id, first_fetched_at DESC)
+  index repositories_pkey CREATE UNIQUE INDEX repositories_pkey ON raw_github.repositories USING btree (content_hash, first_fetched_at)
+table raw_hackerone.activities
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint activities_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index activities_natural_id_idx CREATE INDEX activities_natural_id_idx ON raw_hackerone.activities USING btree (natural_id, first_fetched_at DESC)
+  index activities_pkey CREATE UNIQUE INDEX activities_pkey ON raw_hackerone.activities USING btree (content_hash, first_fetched_at)
+table raw_hackerone.allowed_reporters
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint allowed_reporters_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index allowed_reporters_natural_id_idx CREATE INDEX allowed_reporters_natural_id_idx ON raw_hackerone.allowed_reporters USING btree (natural_id, first_fetched_at DESC)
+  index allowed_reporters_pkey CREATE UNIQUE INDEX allowed_reporters_pkey ON raw_hackerone.allowed_reporters USING btree (content_hash, first_fetched_at)
+table raw_hackerone.allowed_reporters_history
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint allowed_reporters_history_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index allowed_reporters_history_natural_id_idx CREATE INDEX allowed_reporters_history_natural_id_idx ON raw_hackerone.allowed_reporters_history USING btree (natural_id, first_fetched_at DESC)
+  index allowed_reporters_history_pkey CREATE UNIQUE INDEX allowed_reporters_history_pkey ON raw_hackerone.allowed_reporters_history USING btree (content_hash, first_fetched_at)
+table raw_hackerone.attachment_files
+  column 1 id bigint not null default nextval('raw_hackerone.attachment_files_id_seq'::regclass)
+  column 2 attachment_id text not null
+  column 3 report_id text
+  column 4 activity_id text
+  column 5 program_handle text
+  column 6 file_name text
+  column 7 content_type text
+  column 8 declared_size bigint
+  column 9 plaintext_size bigint
+  column 10 stored_size bigint
+  column 11 sha256 text
+  column 12 compressed boolean
+  column 13 key_version integer
+  column 14 status text not null
+  column 15 error_class text
+  column 16 run_id text not null
+  column 17 stored_at timestamp with time zone not null default now()
+  constraint attachment_files_check CHECK (((status = 'stored'::text) = ((sha256 IS NOT NULL) AND (plaintext_size IS NOT NULL) AND (stored_size IS NOT NULL) AND (compressed IS NOT NULL) AND (key_version IS NOT NULL))))
+  constraint attachment_files_key_version_check CHECK ((key_version > 0))
+  constraint attachment_files_pkey PRIMARY KEY (id)
+  constraint attachment_files_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+  constraint attachment_files_status_check CHECK ((status = ANY (ARRAY['stored'::text, 'download_failed'::text, 'too_large'::text, 'expired'::text])))
+  index attachment_files_attachment CREATE INDEX attachment_files_attachment ON raw_hackerone.attachment_files USING btree (attachment_id, stored_at DESC)
+  index attachment_files_pkey CREATE UNIQUE INDEX attachment_files_pkey ON raw_hackerone.attachment_files USING btree (id)
+  index attachment_files_sha256 CREATE INDEX attachment_files_sha256 ON raw_hackerone.attachment_files USING btree (sha256) WHERE (status = 'stored'::text)
+  index attachment_files_stored CREATE UNIQUE INDEX attachment_files_stored ON raw_hackerone.attachment_files USING btree (attachment_id, sha256) WHERE (status = 'stored'::text)
+table raw_hackerone.audit_log
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint audit_log_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index audit_log_natural_id_idx CREATE INDEX audit_log_natural_id_idx ON raw_hackerone.audit_log USING btree (natural_id, first_fetched_at DESC)
+  index audit_log_pkey CREATE UNIQUE INDEX audit_log_pkey ON raw_hackerone.audit_log USING btree (content_hash, first_fetched_at)
+table raw_hackerone.billing_balance
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint billing_balance_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index billing_balance_natural_id_idx CREATE INDEX billing_balance_natural_id_idx ON raw_hackerone.billing_balance USING btree (natural_id, first_fetched_at DESC)
+  index billing_balance_pkey CREATE UNIQUE INDEX billing_balance_pkey ON raw_hackerone.billing_balance USING btree (content_hash, first_fetched_at)
+table raw_hackerone.billing_transactions
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint billing_transactions_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index billing_transactions_natural_id_idx CREATE INDEX billing_transactions_natural_id_idx ON raw_hackerone.billing_transactions USING btree (natural_id, first_fetched_at DESC)
+  index billing_transactions_pkey CREATE UNIQUE INDEX billing_transactions_pkey ON raw_hackerone.billing_transactions USING btree (content_hash, first_fetched_at)
+table raw_hackerone.bounty_suggestions
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint bounty_suggestions_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index bounty_suggestions_natural_id_idx CREATE INDEX bounty_suggestions_natural_id_idx ON raw_hackerone.bounty_suggestions USING btree (natural_id, first_fetched_at DESC)
+  index bounty_suggestions_pkey CREATE UNIQUE INDEX bounty_suggestions_pkey ON raw_hackerone.bounty_suggestions USING btree (content_hash, first_fetched_at)
+table raw_hackerone.bounty_table
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint bounty_table_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index bounty_table_natural_id_idx CREATE INDEX bounty_table_natural_id_idx ON raw_hackerone.bounty_table USING btree (natural_id, first_fetched_at DESC)
+  index bounty_table_pkey CREATE UNIQUE INDEX bounty_table_pkey ON raw_hackerone.bounty_table USING btree (content_hash, first_fetched_at)
+table raw_hackerone.campaigns
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint campaigns_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index campaigns_natural_id_idx CREATE INDEX campaigns_natural_id_idx ON raw_hackerone.campaigns USING btree (natural_id, first_fetched_at DESC)
+  index campaigns_pkey CREATE UNIQUE INDEX campaigns_pkey ON raw_hackerone.campaigns USING btree (content_hash, first_fetched_at)
+table raw_hackerone.common_responses
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint common_responses_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index common_responses_natural_id_idx CREATE INDEX common_responses_natural_id_idx ON raw_hackerone.common_responses USING btree (natural_id, first_fetched_at DESC)
+  index common_responses_pkey CREATE UNIQUE INDEX common_responses_pkey ON raw_hackerone.common_responses USING btree (content_hash, first_fetched_at)
+table raw_hackerone.cve_requests
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint cve_requests_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index cve_requests_natural_id_idx CREATE INDEX cve_requests_natural_id_idx ON raw_hackerone.cve_requests USING btree (natural_id, first_fetched_at DESC)
+  index cve_requests_pkey CREATE UNIQUE INDEX cve_requests_pkey ON raw_hackerone.cve_requests USING btree (content_hash, first_fetched_at)
+table raw_hackerone.hacker_invitations
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint hacker_invitations_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index hacker_invitations_natural_id_idx CREATE INDEX hacker_invitations_natural_id_idx ON raw_hackerone.hacker_invitations USING btree (natural_id, first_fetched_at DESC)
+  index hacker_invitations_pkey CREATE UNIQUE INDEX hacker_invitations_pkey ON raw_hackerone.hacker_invitations USING btree (content_hash, first_fetched_at)
+table raw_hackerone.integrations
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint integrations_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index integrations_natural_id_idx CREATE INDEX integrations_natural_id_idx ON raw_hackerone.integrations USING btree (natural_id, first_fetched_at DESC)
+  index integrations_pkey CREATE UNIQUE INDEX integrations_pkey ON raw_hackerone.integrations USING btree (content_hash, first_fetched_at)
+table raw_hackerone.members
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint members_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index members_natural_id_idx CREATE INDEX members_natural_id_idx ON raw_hackerone.members USING btree (natural_id, first_fetched_at DESC)
+  index members_pkey CREATE UNIQUE INDEX members_pkey ON raw_hackerone.members USING btree (content_hash, first_fetched_at)
+table raw_hackerone.programs
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint programs_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index programs_natural_id_idx CREATE INDEX programs_natural_id_idx ON raw_hackerone.programs USING btree (natural_id, first_fetched_at DESC)
+  index programs_pkey CREATE UNIQUE INDEX programs_pkey ON raw_hackerone.programs USING btree (content_hash, first_fetched_at)
+table raw_hackerone.report_listings
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint report_listings_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index report_listings_natural_id_idx CREATE INDEX report_listings_natural_id_idx ON raw_hackerone.report_listings USING btree (natural_id, first_fetched_at DESC)
+  index report_listings_pkey CREATE UNIQUE INDEX report_listings_pkey ON raw_hackerone.report_listings USING btree (content_hash, first_fetched_at)
+table raw_hackerone.reporters
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint reporters_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index reporters_natural_id_idx CREATE INDEX reporters_natural_id_idx ON raw_hackerone.reporters USING btree (natural_id, first_fetched_at DESC)
+  index reporters_pkey CREATE UNIQUE INDEX reporters_pkey ON raw_hackerone.reporters USING btree (content_hash, first_fetched_at)
+table raw_hackerone.reports
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint reports_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index reports_natural_id_idx CREATE INDEX reports_natural_id_idx ON raw_hackerone.reports USING btree (natural_id, first_fetched_at DESC)
+  index reports_pkey CREATE UNIQUE INDEX reports_pkey ON raw_hackerone.reports USING btree (content_hash, first_fetched_at)
+table raw_hackerone.scope_exclusions
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint scope_exclusions_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index scope_exclusions_natural_id_idx CREATE INDEX scope_exclusions_natural_id_idx ON raw_hackerone.scope_exclusions USING btree (natural_id, first_fetched_at DESC)
+  index scope_exclusions_pkey CREATE UNIQUE INDEX scope_exclusions_pkey ON raw_hackerone.scope_exclusions USING btree (content_hash, first_fetched_at)
+table raw_hackerone.structured_scopes
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint structured_scopes_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index structured_scopes_natural_id_idx CREATE INDEX structured_scopes_natural_id_idx ON raw_hackerone.structured_scopes USING btree (natural_id, first_fetched_at DESC)
+  index structured_scopes_pkey CREATE UNIQUE INDEX structured_scopes_pkey ON raw_hackerone.structured_scopes USING btree (content_hash, first_fetched_at)
+table raw_hackerone.swag
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint swag_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index swag_natural_id_idx CREATE INDEX swag_natural_id_idx ON raw_hackerone.swag USING btree (natural_id, first_fetched_at DESC)
+  index swag_pkey CREATE UNIQUE INDEX swag_pkey ON raw_hackerone.swag USING btree (content_hash, first_fetched_at)
+table raw_hackerone.thanks
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint thanks_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index thanks_natural_id_idx CREATE INDEX thanks_natural_id_idx ON raw_hackerone.thanks USING btree (natural_id, first_fetched_at DESC)
+  index thanks_pkey CREATE UNIQUE INDEX thanks_pkey ON raw_hackerone.thanks USING btree (content_hash, first_fetched_at)
+table raw_hackerone.triage_reviews
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint triage_reviews_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index triage_reviews_natural_id_idx CREATE INDEX triage_reviews_natural_id_idx ON raw_hackerone.triage_reviews USING btree (natural_id, first_fetched_at DESC)
+  index triage_reviews_pkey CREATE UNIQUE INDEX triage_reviews_pkey ON raw_hackerone.triage_reviews USING btree (content_hash, first_fetched_at)
+table raw_hackerone.weaknesses
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint weaknesses_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index weaknesses_natural_id_idx CREATE INDEX weaknesses_natural_id_idx ON raw_hackerone.weaknesses USING btree (natural_id, first_fetched_at DESC)
+  index weaknesses_pkey CREATE UNIQUE INDEX weaknesses_pkey ON raw_hackerone.weaknesses USING btree (content_hash, first_fetched_at)
+table raw_reference.cwe
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint cwe_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index cwe_natural_id_idx CREATE INDEX cwe_natural_id_idx ON raw_reference.cwe USING btree (natural_id, first_fetched_at DESC)
+  index cwe_pkey CREATE UNIQUE INDEX cwe_pkey ON raw_reference.cwe USING btree (content_hash, first_fetched_at)
+table raw_reference.epss
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint epss_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index epss_natural_id_idx CREATE INDEX epss_natural_id_idx ON raw_reference.epss USING btree (natural_id, first_fetched_at DESC)
+  index epss_pkey CREATE UNIQUE INDEX epss_pkey ON raw_reference.epss USING btree (content_hash, first_fetched_at)
+table raw_reference.kev
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint kev_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index kev_natural_id_idx CREATE INDEX kev_natural_id_idx ON raw_reference.kev USING btree (natural_id, first_fetched_at DESC)
+  index kev_pkey CREATE UNIQUE INDEX kev_pkey ON raw_reference.kev USING btree (content_hash, first_fetched_at)
+table raw_reference.osv
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint osv_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index osv_natural_id_idx CREATE INDEX osv_natural_id_idx ON raw_reference.osv USING btree (natural_id, first_fetched_at DESC)
+  index osv_pkey CREATE UNIQUE INDEX osv_pkey ON raw_reference.osv USING btree (content_hash, first_fetched_at)
+table raw_reference.owasp
+  column 1 content_hash text not null
+  column 2 natural_id text not null
+  column 3 scope_id text
+  column 4 payload jsonb not null
+  column 5 first_fetched_at timestamp with time zone not null default now()
+  column 6 run_id text not null
+  constraint owasp_pkey PRIMARY KEY (content_hash, first_fetched_at)
+  index owasp_natural_id_idx CREATE INDEX owasp_natural_id_idx ON raw_reference.owasp USING btree (natural_id, first_fetched_at DESC)
+  index owasp_pkey CREATE UNIQUE INDEX owasp_pkey ON raw_reference.owasp USING btree (content_hash, first_fetched_at)
+sequence observations.presence_events_id_seq bigint start 1 increment 1
+sequence observations.record_availability_id_seq bigint start 1 increment 1
+sequence observations.scope_listings_id_seq bigint start 1 increment 1
+sequence ops.collection_runs_id_seq bigint start 1 increment 1
+sequence ops.dashboard_warmup_runs_id_seq bigint start 1 increment 1
+sequence ops.schema_drift_id_seq bigint start 1 increment 1
+sequence raw_hackerone.attachment_files_id_seq bigint start 1 increment 1

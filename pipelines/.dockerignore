@@ -1,0 +1,14 @@
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+dbt/target
+dbt/logs
+dbt/dbt_packages
+dbt/package-lock.yml
+# Never in the image, whatever lands in the build context.
+**/.env
+**/*.pem
+**/*.key
+**/secrets
+**/.git

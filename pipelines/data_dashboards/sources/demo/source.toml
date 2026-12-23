@@ -1,0 +1,22 @@
+name = "demo"
+title = "Demo (a made-up support desk: tickets, events, satisfaction)"
+assets_module = "assets"
+raw_schema = "raw_demo"
+pool = "source_demo"
+schedule = { kind = "interval" }
+migrations = "migrations"
+dbt_package = "dbt"
+
+[[settings]]
+name = "DEMO_SEED"
+default = "42"
+help = """Seed for the made-up data (0..2147483647): the same seed gives the same tickets. The \
+demo needs no account and sends nothing anywhere."""
+[[settings]]
+name = "DEMO_MONTHS"
+default = "18"
+help = "How many months of tickets the demo keeps, ending yesterday (1..36)."
+[[settings]]
+name = "DEMO_REFRESH_INTERVAL_MINUTES"
+default = ""
+help = "Minutes between demo refreshes; empty means REFRESH_INTERVAL_MINUTES."

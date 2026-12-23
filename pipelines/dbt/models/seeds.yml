@@ -1,0 +1,69 @@
+version: 2
+
+seeds:
+  - name: dashboard_markers
+    description: >
+      Dated events drawn on the dashboards' trend charts, so a step in a line can be read
+      against what changed: a process change, a new scoring model, a data change (a
+      source added or a backfill). scope says which charts show it: "all" for every one,
+      "headline" for the headline trend, "cohorts" for the within-deadline cohorts.
+    config:
+      column_types:
+        marker_date: date
+        label: text
+        kind: text
+        scope: text
+    columns:
+      - name: marker_date
+        data_tests: [not_null]
+      - name: label
+        data_tests: [not_null]
+      - name: kind
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["process_change", "epss_model", "data"]
+      - name: scope
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["all", "headline", "cohorts"]
+
+  - name: news_watch
+    description: >
+      A person's log of current infosec events that may move a forecast (an exploited CVE in a
+      dependency we use, a campaign, a vendor or program change). Never turned into numbers:
+      the events are drawn as markers on the trend charts (kind news in marts.dashboard_markers)
+      and listed beside the forecasts. headline is a short description in the logger's own
+      words; affects_series names a forecast series or none; expected_direction is up, down or
+      unclear. The example ships header-only; rows are added only when the owner asks.
+    config:
+      column_types:
+        event_date: date
+        headline: text
+        publisher: text
+        source_url: text
+        kind: text
+        affects_series: text
+        expected_direction: text
+        reviewer: text
+        reviewed_date: date
+    columns:
+      - name: event_date
+        data_tests: [not_null]
+      - name: headline
+        data_tests: [not_null]
+      - name: kind
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["exploited_cve", "campaign", "vendor_change", "program_change",
+                         "regulation", "other"]
+      - name: expected_direction
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["up", "down", "unclear"]

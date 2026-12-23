@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  # GitHub's own ops table (its migration creates it): the collector's latest push and update
+  # time per repository, one row each.
+  - name: ops
+    schema: ops
+    tables:
+      - name: github_repository_activity
+
+  - name: raw_github
+    schema: raw_github
+    tables:
+      - name: repositories
+      - name: pull_requests
+      - name: commits

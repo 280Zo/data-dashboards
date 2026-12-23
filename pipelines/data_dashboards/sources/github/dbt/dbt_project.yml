@@ -1,0 +1,14 @@
+# The github source's dbt package: its raw_github source and staging models. Listed in
+# pipelines/dbt/packages.yml by scripts/sync when the source is enabled.
+name: github
+version: "0.1.0"
+config-version: 2
+
+model-paths: ["models"]
+
+models:
+  github:
+    # As the root project: every statement runs under the dbt statement timeout.
+    +pre-hook: "set local statement_timeout = '{{ dbt_statement_timeout() }}'"
+    +schema: staging
+    +materialized: view

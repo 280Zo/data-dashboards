@@ -1,0 +1,16 @@
+name = "@@name@@"
+title = "@@title@@"
+assets_module = "assets"
+raw_schema = "raw_@@name@@"
+pool = "source_@@name@@"
+schedule = { kind = "interval" }
+migrations = "migrations"
+dbt_package = "dbt"
+# Credentials, one file each under secrets/sources/ (scripts/setup.sh creates them empty; an
+# empty one keeps the source off). Read them with read_source_secret, never print them:
+# secrets = ["@@name@@_api_token"]
+
+[[settings]]
+name = "@@NAME@@_REFRESH_INTERVAL_MINUTES"
+default = ""
+help = "Minutes between collections of this source; empty means REFRESH_INTERVAL_MINUTES."

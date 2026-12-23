@@ -1,0 +1,299 @@
+version: 2
+
+models:
+  - name: platform_refresh_history
+    description: >
+      One row per finished refresh run of the platform. 'degraded' means models rebuilt but a
+      source phase failed (the run shows red in Dagster).
+    columns:
+      - name: run_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["success", "degraded", "failure", "canceled"]
+
+  - name: source_freshness
+    description: >
+      Latest attempt and latest success per source dataset. A source failure doesn't stop the
+      refresh, so this is where it shows: is_failing (the latest attempt failed, or introspection
+      was refused on two or more attempts in a row since the last success), last_error_class,
+      failures_since_success, is_capped (the latest attempt's whole-dataset listing or pull
+      may have been cut off at its source's record limit), and has_retention_gap (the latest
+      attempt resumed from a cursor older than the source keeps the records, so some are lost).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["source", "dataset"]
+
+  - name: source_coverage_gaps
+    description: >
+      Per source: stretches longer than the threshold between runs in which the source
+      collected something (at least one dataset other than 'all' succeeded). A total outage of
+      one source shows here even while refreshes succeed. A source that never succeeded has no
+      rows (see source_freshness).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["source", "gap_start"]
+    columns:
+      - name: gap_start
+        data_tests: [not_null]
+
+  - name: source_collection_daily
+    description: >
+      ops.collection_runs as counts for the dashboards: per source dataset, day (UTC, by the
+      phase's start) and status (running, success, failure, skipped), the number of phases and
+      their records and requests. abandoned_runs counts failures the startup closed because
+      their process was gone (error_class abandoned). No error text, run ids or payloads; the
+      singular test source_health_marts_allowed_columns fixes the columns.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["source", "dataset", "run_date", "status"]
+    columns:
+      - name: source
+      - name: dataset
+      - name: run_date
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["running", "success", "failure", "skipped"]
+      - name: runs
+      - name: abandoned_runs
+      - name: records_seen
+      - name: records_new
+      - name: requests
+      - name: http_429
+      - name: failed_requests
+
+  - name: source_api_changes_daily
+    description: >
+      ops.schema_drift as counts for the dashboards: per source dataset, day (UTC) and
+      change_kind, how many API changes were recorded. change_kind is type_added,
+      type_removed, field_added, field_removed or field_type_changed (the source's API schema
+      compared with the previous run), auto_reduced (the source refused a query and the
+      collector asked for less),
+      api_warning, or other. The change itself (type and field names, request ids) is never
+      copied; the singular test source_health_marts_allowed_columns fixes the columns.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["source", "dataset", "change_date", "change_kind"]
+    columns:
+      - name: source
+      - name: dataset
+      - name: change_date
+      - name: change_kind
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["type_added", "type_removed", "field_added", "field_removed",
+                         "field_type_changed", "auto_reduced", "api_warning", "other"]
+      - name: changes
+
+  - name: mart_dashboard_markers
+    description: >
+      marts.dashboard_markers — the instance seed reference.dashboard_markers, passed through so
+      Superset can draw dated markers on the trend charts.
+    columns:
+      - name: marker_date
+        data_tests: [not_null]
+
+unit_tests:
+  - name: dashboard_markers_pass_the_seed_through
+    model: mart_dashboard_markers
+    given:
+      - input: ref('dashboard_markers')
+        rows:
+          - {marker_date: "2026-06-15", label: EPSS model v5, kind: epss_model, scope: all}
+      # An empty news log adds no marker.
+      - input: ref('news_watch')
+        format: sql
+        rows: |
+          select null::date as event_date, null::text as headline where false
+    expect:
+      rows:
+        - {marker_date: "2026-06-15", label: EPSS model v5, kind: epss_model, scope: all}
+
+  - name: source_freshness_shows_failures
+    model: source_freshness
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {source: alpha, dataset: issues, status: success, started_at: "2026-03-01 09:00:00+00",
+             ended_at: "2026-03-01 09:05:00+00"}
+          - {source: alpha, dataset: issues, status: failure, started_at: "2026-03-01 10:00:00+00",
+             ended_at: "2026-03-01 10:01:00+00", error_class: ApiError}
+          - {source: alpha, dataset: issues, status: failure, started_at: "2026-03-01 11:00:00+00",
+             ended_at: "2026-03-01 11:01:00+00", error_class: ListingFailed}
+          - {source: beta, dataset: all, status: skipped, error_class: not_configured,
+             started_at: "2026-03-01 11:00:00+00", ended_at: "2026-03-01 11:00:01+00"}
+    expect:
+      rows:
+        - {source: beta, dataset: all, last_status: skipped,
+           last_error_class: not_configured, is_failing: false, failures_since_success: 0,
+           last_success_at: null}
+        - {source: alpha, dataset: issues, last_status: failure, last_error_class: ListingFailed,
+           is_failing: true, failures_since_success: 2,
+           last_success_at: "2026-03-01 09:05:00+00"}
+
+  - name: source_freshness_turned_off_dataset_is_not_failing
+    model: source_freshness
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {source: alpha, dataset: detections, status: failure, error_class: GraphQLError,
+             started_at: "2026-03-01 08:00:00+00", ended_at: "2026-03-01 08:01:00+00"}
+          - {source: alpha, dataset: detections, status: failure, error_class: GraphQLError,
+             started_at: "2026-03-01 09:00:00+00", ended_at: "2026-03-01 09:01:00+00"}
+          - {source: alpha, dataset: detections, status: skipped, error_class: turned_off,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:00:01+00"}
+    expect:
+      rows:
+        - {source: alpha, dataset: detections, last_status: skipped, last_error_class: turned_off,
+           is_failing: false, failures_since_success: 0, last_success_at: null}
+
+  - name: source_freshness_repeated_introspection_refusal_and_cap
+    model: source_freshness
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {source: alpha, dataset: schema, status: success, started_at: "2026-03-01 08:00:00+00",
+             ended_at: "2026-03-01 08:01:00+00"}
+          - {source: alpha, dataset: schema, status: skipped, error_class: introspection_blocked,
+             started_at: "2026-03-01 09:00:00+00", ended_at: "2026-03-01 09:01:00+00"}
+          - {source: alpha, dataset: schema, status: skipped, error_class: introspection_blocked,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: issues, status: skipped, error_class: introspection_blocked,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: detections, status: success,
+             error_class: "record_cap_reached;denied_projects:1",
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+    expect:
+      rows:
+        - {source: alpha, dataset: detections, is_failing: false, is_capped: true}
+        - {source: alpha, dataset: issues, is_failing: false, is_capped: false}
+        - {source: alpha, dataset: schema, is_failing: true, is_capped: false}
+
+  - name: source_freshness_flags_a_retention_gap
+    description: >
+      A dataset whose events its source keeps only a while (about 90 days here) records
+      retention_gap when its cursor was older than that: events in between are lost.
+      has_retention_gap shows it while it's the latest attempt, beside other notes.
+    model: source_freshness
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {source: alpha, dataset: cicd_scan_events, status: success,
+             error_class: "retention_gap;backfill_in_progress",
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:30:00+00"}
+          - {source: alpha, dataset: issues, status: success, started_at: "2026-03-01 10:00:00+00",
+             ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: detections, status: success, error_class: retention_gap,
+             started_at: "2026-03-01 08:00:00+00", ended_at: "2026-03-01 08:01:00+00"}
+          - {source: alpha, dataset: detections, status: success,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+    expect:
+      rows:
+        - {source: alpha, dataset: cicd_scan_events, is_failing: false, has_retention_gap: true}
+        - {source: alpha, dataset: detections, is_failing: false, has_retention_gap: false}
+        - {source: alpha, dataset: issues, is_failing: false, has_retention_gap: false}
+
+  - name: source_collection_daily_counts_per_day
+    model: source_collection_daily
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {run_id: r1, source: alpha, dataset: issues, status: success, records_seen: 10,
+             records_new: 2, requests: 5, http_429: 1, http_errors: 0,
+             started_at: "2026-03-01 09:00:00+00", ended_at: "2026-03-01 09:05:00+00"}
+          - {run_id: r2, source: alpha, dataset: issues, status: success, records_seen: 4,
+             records_new: 0, requests: 3, http_429: 0, http_errors: 1,
+             started_at: "2026-03-01 13:00:00+00", ended_at: "2026-03-01 13:05:00+00"}
+          - {run_id: r3, source: alpha, dataset: issues, status: failure, records_seen: 0,
+             records_new: 0, requests: 1, http_429: 0, http_errors: 1, error_class: ApiError,
+             started_at: "2026-03-01 17:00:00+00", ended_at: "2026-03-01 17:01:00+00"}
+          - {run_id: r4, source: alpha, dataset: issues, status: failure, records_seen: 0,
+             records_new: 0, requests: 0, http_429: 0, http_errors: 0, error_class: abandoned,
+             started_at: "2026-03-01 21:00:00+00", ended_at: "2026-03-02 08:00:00+00"}
+          # 23:30 at UTC-2 is 01:30 UTC the next day
+          - {run_id: r5, source: beta, dataset: reports, status: running,
+             records_seen: 0, records_new: 0, requests: 0, http_429: 0, http_errors: 0,
+             started_at: "2026-03-01 23:30:00-02:00"}
+    expect:
+      rows:
+        - {source: beta, dataset: reports, run_date: "2026-03-02", status: running,
+           runs: 1, abandoned_runs: 0, records_seen: 0, records_new: 0, requests: 0,
+           http_429: 0, failed_requests: 0}
+        - {source: alpha, dataset: issues, run_date: "2026-03-01", status: failure, runs: 2,
+           abandoned_runs: 1, records_seen: 0, records_new: 0, requests: 1, http_429: 0,
+           failed_requests: 1}
+        - {source: alpha, dataset: issues, run_date: "2026-03-01", status: success, runs: 2,
+           abandoned_runs: 0, records_seen: 14, records_new: 2, requests: 8, http_429: 1,
+           failed_requests: 1}
+
+  - name: source_api_changes_daily_kinds
+    model: source_api_changes_daily
+    given:
+      - input: source('ops', 'schema_drift')
+        rows:
+          - {source: alpha, dataset: schema, detected_at: "2026-03-01 09:00:00+00",
+             change: '{"change": "type_added", "type": "SomeNewType", "kind": "OBJECT"}'}
+          - {source: alpha, dataset: schema, detected_at: "2026-03-01 10:00:00+00",
+             change: '{"change": "type_added", "type": "OtherType", "kind": "ENUM"}'}
+          - {source: alpha, dataset: schema, detected_at: "2026-03-01 10:00:00+00",
+             change: '{"change": "field_removed", "type": "Issue", "field": "x"}'}
+          - {source: alpha, dataset: issues, detected_at: "2026-03-01 11:00:00+00",
+             change: '{"type": "auto_reduced", "dataset": "issues", "reason": "timeout"}'}
+          - {source: alpha, dataset: issues, detected_at: "2026-03-02 11:00:00+00",
+             change: '{"type": "api_warning", "message": "deprecated"}'}
+          - {source: alpha, dataset: issues, detected_at: "2026-03-02 12:00:00+00",
+             change: '{"change": "something new", "type": "X"}'}
+    expect:
+      rows:
+        - {source: alpha, dataset: issues, change_date: "2026-03-01", change_kind: auto_reduced,
+           changes: 1}
+        - {source: alpha, dataset: issues, change_date: "2026-03-02", change_kind: api_warning,
+           changes: 1}
+        - {source: alpha, dataset: issues, change_date: "2026-03-02", change_kind: other,
+           changes: 1}
+        - {source: alpha, dataset: schema, change_date: "2026-03-01", change_kind: field_removed,
+           changes: 1}
+        - {source: alpha, dataset: schema, change_date: "2026-03-01", change_kind: type_added,
+           changes: 2}
+
+  - name: source_coverage_gaps_shows_a_total_outage
+    model: source_coverage_gaps
+    overrides:
+      vars:
+        coverage_now: "2026-03-01 14:30:00+00"
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {run_id: r1, source: beta, dataset: reports, status: success,
+             started_at: "2026-03-01 09:00:00+00", ended_at: "2026-03-01 09:05:00+00"}
+          - {run_id: r2, source: beta, dataset: reports, status: success,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:05:00+00"}
+          - {run_id: r3, source: beta, dataset: programs, status: failure,
+             started_at: "2026-03-01 11:00:00+00", ended_at: "2026-03-01 11:01:00+00"}
+          - {run_id: r4, source: beta, dataset: programs, status: failure,
+             started_at: "2026-03-01 12:00:00+00", ended_at: "2026-03-01 12:01:00+00"}
+          - {run_id: r5, source: beta, dataset: reports, status: success,
+             started_at: "2026-03-01 14:00:00+00", ended_at: "2026-03-01 14:05:00+00"}
+          # alpha: the configuration step succeeds but every dataset fails, since 10:00
+          - {run_id: r2, source: alpha, dataset: issues, status: success,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:05:00+00"}
+          - {run_id: r3, source: alpha, dataset: all, status: success,
+             started_at: "2026-03-01 11:00:00+00", ended_at: "2026-03-01 11:00:01+00"}
+          - {run_id: r3, source: alpha, dataset: schema, status: failure,
+             started_at: "2026-03-01 11:00:00+00", ended_at: "2026-03-01 11:01:00+00"}
+    expect:
+      rows:
+        - {source: beta, gap_start: "2026-03-01 10:05:00+00",
+           gap_end: "2026-03-01 14:00:00+00", is_ongoing: false}
+        - {source: alpha, gap_start: "2026-03-01 10:05:00+00",
+           gap_end: "2026-03-01 14:30:00+00", is_ongoing: true}
+

@@ -1,0 +1,23 @@
+version: 2
+
+# These tables are created by the pipelines' versioned migrations. Dagster publishes each one as
+# asset [<source>, <table>] from the `warehouse_schema` step, so dbt models run after it.
+sources:
+  - name: ops
+    schema: ops
+    tables:
+      - name: refresh_runs
+      - name: collection_runs
+      # Incremental cursors and resume positions (packs read them to mark partial periods).
+      - name: source_cursors
+      - name: schema_drift
+      # A source's own ops tables are declared in its package's sources.yml.
+
+  - name: observations
+    schema: observations
+    tables:
+      - name: scope_listings
+      - name: presence_events
+      - name: record_availability
+
+  # Written by the reference_collect asset (daily `reference` job); never updated.

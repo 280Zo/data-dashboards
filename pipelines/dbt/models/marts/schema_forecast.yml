@@ -1,0 +1,20 @@
+version: 2
+
+unit_tests:
+  - name: dashboard_markers_include_news
+    model: mart_dashboard_markers
+    given:
+      - input: ref('dashboard_markers')
+        rows:
+          - {marker_date: "2026-06-15", label: EPSS model v5, kind: epss_model, scope: all}
+      - input: ref('news_watch')
+        rows:
+          - {event_date: "2026-12-01", headline: Exploited library flaw, publisher: CISA,
+             source_url: "https://example.org/a", kind: exploited_cve,
+             affects_series: kev_hits_our_cves, expected_direction: up, reviewer: someone,
+             reviewed_date: "2026-12-02"}
+    expect:
+      rows:
+        - {marker_date: "2026-06-15", label: EPSS model v5, kind: epss_model, scope: all}
+        - {marker_date: "2026-12-01", label: "News: Exploited library flaw", kind: news,
+           scope: all}

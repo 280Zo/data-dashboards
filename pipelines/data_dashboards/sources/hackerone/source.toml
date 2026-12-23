@@ -1,0 +1,46 @@
+name = "hackerone"
+title = "HackerOne (reports, programs, payments)"
+assets_module = "assets"
+raw_schema = "raw_hackerone"
+pool = "source_hackerone"
+schedule = { kind = "interval" }
+migrations = "migrations"
+dbt_package = "dbt"
+secrets = ["hackerone_api_username", "hackerone_api_token"]
+
+# An install that applied these legacy (shared-folder) migrations records the baseline
+# without running it.
+[replaces]
+"0000_hackerone_baseline" = ["0002_hackerone_and_cursors", "0005_raw_versions",
+                             "0007_hackerone_store_all", "0010_attachment_files"]
+
+[[settings]]
+name = "HACKERONE_REFRESH_INTERVAL_MINUTES"
+default = ""
+help = "Minutes between HackerOne collections; empty means REFRESH_INTERVAL_MINUTES."
+[[settings]]
+name = "HACKERONE_DISABLED_DATASETS"
+default = ""
+help = """Datasets not collected, comma-separated. Empty means these 11, which no findings story \
+uses and several of which need extra roles: billing_balance, billing_transactions, members, \
+audit_log, allowed_reporters, allowed_reporters_history, hacker_invitations, swag, campaigns, \
+integrations, common_responses. "none" collects them all. A dataset turned off sends no \
+request and is recorded as skipped / turned_off."""
+[[settings]]
+name = "HACKERONE_TRANSACTION_MONTHS_PER_RUN"
+default = "12"
+help = """Payment transactions (off by default, above) are read one month per request; a first \
+backfill reads this many months per program per run (1..120) and carries on next run."""
+[[settings]]
+name = "HACKERONE_RATE_SHARE"
+default = "90"
+help = """Percent of HackerOne's published limits (600 reads/min, 300 report pages/min) this \
+install uses, 1..90. The limits belong to the token, so when installs share a token, divide it \
+between them (for example 45 each for two). Payment transactions stay at 5/min. A bad value \
+skips HackerOne as invalid_configuration; the rest of the refresh runs."""
+
+# Staging columns that name CVE or GHSA ids (the reference catalogs fetch those).
+[[vulnerability_ids]]
+relation = "stg_hackerone__reports"
+column = "cve_ids"
+separator = ","

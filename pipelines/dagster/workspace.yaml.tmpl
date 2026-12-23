@@ -1,0 +1,8 @@
+# entrypoint.sh renders this into /opt/dagster/workspace.yaml at start, with the code location's
+# name from DAGSTER_LOCATION_NAME (default data_dashboards). Dagster keeps schedules' and
+# sensors' state under that name, so an install keeps its old one (template P6).
+load_from:
+  - grpc_server:
+      host: pipelines
+      port: 4000
+      location_name: @DAGSTER_LOCATION_NAME@

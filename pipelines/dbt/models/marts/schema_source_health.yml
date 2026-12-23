@@ -1,0 +1,46 @@
+version: 2
+
+unit_tests:
+  - name: source_freshness_flags_dropped_fields
+    description: >
+      A dataset whose latest attempt used a smaller query because its source rejected some
+      fields (note fields_dropped:<n>) or a shallower one (depth_reduced:<d>) has
+      has_dropped_fields and counts as failing, so source_health turns the refresh red and data
+      health shows it until the full query works again; a standing drop stays so. An earlier attempt
+      with dropped fields doesn't count once a later one used the full query. Drops the owner
+      accepted (fields_dropped_accepted:<n>) are only has_accepted_drops, not failing.
+    model: source_freshness
+    given:
+      - input: source('ops', 'collection_runs')
+        rows:
+          - {source: alpha, dataset: sast_findings, status: success,
+             error_class: "fields_dropped:1;listing_not_due",
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: projects, status: success, error_class: "fields_dropped:2",
+             started_at: "2026-03-01 08:00:00+00", ended_at: "2026-03-01 08:01:00+00"}
+          - {source: alpha, dataset: projects, status: success,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: issues, status: success,
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: detections, status: success, error_class: "depth_reduced:1",
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: repositories, status: success,
+             error_class: "fields_dropped:1;standing_drop",
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+          - {source: alpha, dataset: vulnerability_findings, status: success,
+             error_class: "fields_dropped_accepted:1",
+             started_at: "2026-03-01 10:00:00+00", ended_at: "2026-03-01 10:01:00+00"}
+    expect:
+      rows:
+        - {source: alpha, dataset: detections, is_failing: true, has_dropped_fields: true,
+           has_accepted_drops: false}
+        - {source: alpha, dataset: issues, is_failing: false, has_dropped_fields: false,
+           has_accepted_drops: false}
+        - {source: alpha, dataset: projects, is_failing: false, has_dropped_fields: false,
+           has_accepted_drops: false}
+        - {source: alpha, dataset: repositories, is_failing: true, has_dropped_fields: true,
+           has_accepted_drops: false}
+        - {source: alpha, dataset: sast_findings, is_failing: true, has_dropped_fields: true,
+           has_accepted_drops: false}
+        - {source: alpha, dataset: vulnerability_findings, is_failing: false,
+           has_dropped_fields: false, has_accepted_drops: true}

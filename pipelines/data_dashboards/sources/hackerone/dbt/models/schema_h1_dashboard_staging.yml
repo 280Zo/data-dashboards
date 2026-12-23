@@ -1,0 +1,122 @@
+version: 2
+
+models:
+  - name: stg_hackerone__bounties
+    description: >
+      One row per HackerOne bounty award (activity-bounty-awarded, the activity's latest stored
+      version): the report, when it was awarded, the bounty and the bonus. Amounts only: the
+      award message (it names the reporter) and the actor (the member who paid) are left out.
+      bounty_amount is null when the payload's amount isn't a plain number (a data test fails);
+      a missing bonus is 0. total_amount = bounty + bonus.
+    columns:
+      - name: activity_id
+        data_tests: [not_null, unique]
+      - name: report_id
+        data_tests: [not_null]
+      - name: bounty_amount
+        data_tests: [not_null]
+      - name: bonus_amount
+        data_tests: [not_null]
+
+  - name: stg_hackerone__bounty_tables
+    description: >
+      The program's published bounty table (HackerOne's bounty-table, collected per program),
+      one row per table version x severity: the floor and ceiling paid for that severity.
+      valid_from is the table's updated_at (else when we first stored it); a version applies
+      from then until the next one. Only the table's default row (no name) is kept; named rows
+      (per-asset tiers) are not compared. A table without ranges (use_range false) gives one
+      amount: floor = ceiling.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["program_handle", "valid_from", "severity"]
+    columns:
+      - name: severity
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["low", "medium", "high", "critical"]
+
+  - name: stg_hackerone__report_reporters
+    description: >
+      The reporter's HackerOne username per report (latest stored version). People data: read
+      only by core.h1_reports, which marts count from; never copied to a mart (the singular
+      test marts_have_no_username_columns).
+    columns:
+      - name: report_id
+        data_tests: [not_null, unique]
+
+unit_tests:
+  - name: bounties_latest_version_and_amounts
+    description: >
+      a1: two stored versions, the later one wins (150 + 25 bonus). a2: no bonus field gives
+      bonus 0; a bounty that isn't a number gives null (and a null total). Other activity
+      types are left out.
+    model: stg_hackerone__bounties
+    given:
+      - input: source('raw_hackerone', 'activities')
+        rows:
+          - {natural_id: a1, scope_id: bbp, content_hash: h1, first_fetched_at: "2026-03-01 00:00:00+00",
+             payload: '{"type": "activity-bounty-awarded", "attributes": {"report_id": "10", "created_at": "2026-02-28T10:00:00Z", "updated_at": "2026-02-28T10:00:00Z", "bounty_amount": "100.00", "bonus_amount": "0.00", "message": "Hello @someone"}}'}
+          - {natural_id: a1, scope_id: bbp, content_hash: h2, first_fetched_at: "2026-03-02 00:00:00+00",
+             payload: '{"type": "activity-bounty-awarded", "attributes": {"report_id": "10", "created_at": "2026-02-28T10:00:00Z", "updated_at": "2026-03-01T10:00:00Z", "bounty_amount": "150.00", "bonus_amount": "25.00", "message": "Hello @someone"}}'}
+          - {natural_id: a2, scope_id: bbp, content_hash: h3, first_fetched_at: "2026-03-02 00:00:00+00",
+             payload: '{"type": "activity-bounty-awarded", "attributes": {"report_id": "11", "created_at": "2026-03-01T00:00:00Z", "bounty_amount": "abc"}}'}
+          - {natural_id: a3, scope_id: bbp, content_hash: h4, first_fetched_at: "2026-03-02 00:00:00+00",
+             payload: '{"type": "activity-bug-triaged", "attributes": {"report_id": "12", "created_at": "2026-03-01T00:00:00Z"}}'}
+    expect:
+      rows:
+        - {activity_id: a1, program_handle: bbp, report_id: "10",
+           awarded_at: "2026-02-28 10:00:00+00", bounty_amount: "150.00", bonus_amount: "25.00",
+           total_amount: "175.00"}
+        - {activity_id: a2, program_handle: bbp, report_id: "11",
+           awarded_at: "2026-03-01 00:00:00+00", bounty_amount: null, bonus_amount: "0.00",
+           total_amount: null}
+
+  - name: bounty_tables_default_row_per_severity
+    description: >
+      p1 (ranges): its unnamed row gives floor and ceiling per severity; a named row is left
+      out. p2 (no ranges): one amount, floor = ceiling, valid from when stored (no updated_at).
+      A table without rows gives nothing.
+    model: stg_hackerone__bounty_tables
+    given:
+      - input: source('raw_hackerone', 'bounty_table')
+        rows:
+          - {natural_id: t1, scope_id: p1, content_hash: h1, first_fetched_at: "2026-03-01 00:00:00+00",
+             payload: '{"attributes": {"updated_at": "2025-12-15T16:23:45Z", "use_range": true}, "relationships": {"bounty_table_rows": {"data": [{"attributes": {"name": null, "use_range": true, "low_minimum": 100, "low": 250, "medium_minimum": 500, "medium": 1000, "high_minimum": 1500, "high": 3000, "critical_minimum": 3000, "critical": 5000}}, {"attributes": {"name": "Tier 2", "use_range": true, "low_minimum": 1, "low": 2, "medium_minimum": 3, "medium": 4, "high_minimum": 5, "high": 6, "critical_minimum": 7, "critical": 8}}]}}}'}
+          - {natural_id: t2, scope_id: p2, content_hash: h2, first_fetched_at: "2026-03-01 00:00:00+00",
+             payload: '{"attributes": {"use_range": false}, "relationships": {"bounty_table_rows": {"data": [{"attributes": {"name": null, "use_range": false, "low": 150, "medium": 500, "high": 1500, "critical": 3000, "low_minimum": null}}]}}}'}
+          - {natural_id: t3, scope_id: p3, content_hash: h3, first_fetched_at: "2026-03-01 00:00:00+00",
+             payload: '{"attributes": {"updated_at": "2025-01-01T00:00:00Z"}, "relationships": {}}'}
+    expect:
+      rows:
+        - {program_handle: p1, valid_from: "2025-12-15 16:23:45+00", severity: low, floor_amount: 100, ceiling_amount: 250}
+        - {program_handle: p1, valid_from: "2025-12-15 16:23:45+00", severity: medium, floor_amount: 500, ceiling_amount: 1000}
+        - {program_handle: p1, valid_from: "2025-12-15 16:23:45+00", severity: high, floor_amount: 1500, ceiling_amount: 3000}
+        - {program_handle: p1, valid_from: "2025-12-15 16:23:45+00", severity: critical, floor_amount: 3000, ceiling_amount: 5000}
+        - {program_handle: p2, valid_from: "2026-03-01 00:00:00+00", severity: low, floor_amount: 150, ceiling_amount: 150}
+        - {program_handle: p2, valid_from: "2026-03-01 00:00:00+00", severity: medium, floor_amount: 500, ceiling_amount: 500}
+        - {program_handle: p2, valid_from: "2026-03-01 00:00:00+00", severity: high, floor_amount: 1500, ceiling_amount: 1500}
+        - {program_handle: p2, valid_from: "2026-03-01 00:00:00+00", severity: critical, floor_amount: 3000, ceiling_amount: 3000}
+
+  - name: report_reporters_from_latest_version
+    description: >
+      The username from the report's latest version (later stored, then later activity); a
+      report without a reporter gives null.
+    model: stg_hackerone__report_reporters
+    given:
+      - input: source('raw_hackerone', 'reports')
+        rows:
+          - {natural_id: "1", content_hash: a, first_fetched_at: "2026-03-01 00:00:00+00",
+             payload: '{"relationships": {"reporter": {"data": {"attributes": {"username": "old_name"}}}}}'}
+          - {natural_id: "1", content_hash: b, first_fetched_at: "2026-03-02 00:00:00+00",
+             payload: '{"attributes": {"last_activity_at": "2026-03-01T00:00:00Z"}, "relationships": {"reporter": {"data": {"attributes": {"username": "new_name"}}}}}'}
+          - {natural_id: "1", content_hash: c, first_fetched_at: "2026-03-02 00:00:00+00",
+             payload: '{"attributes": {"last_activity_at": "2026-02-01T00:00:00Z"}, "relationships": {"reporter": {"data": {"attributes": {"username": "same_run_older"}}}}}'}
+          - {natural_id: "2", content_hash: d, first_fetched_at: "2026-03-01 00:00:00+00",
+             payload: '{"attributes": {}}'}
+    expect:
+      rows:
+        - {report_id: "1", reporter_username: new_name}
+        - {report_id: "2", reporter_username: null}

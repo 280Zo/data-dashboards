@@ -1,0 +1,13 @@
+# Lint settings for every Python file in the repo (CI: the lint job, with a pinned ruff).
+target-version = "py313"
+line-length = 100
+extend-exclude = ["pipelines/dbt/dbt_packages", "pipelines/dbt/target"]
+
+[lint]
+# ruff's defaults: pyflakes (F) and the pycodestyle errors that are never a matter of style
+# (E4 imports, E7 statements, E9 syntax). Formatting is not checked.
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# The page builder re-exports toolkit.api by a star import (its public API, as documented there).
+"superset/toolkit/page.py" = ["F403", "F405"]

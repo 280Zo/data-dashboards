@@ -1,0 +1,34 @@
+[project]
+name = "data-dashboards"
+version = "0.1.0"
+description = "Collection, history and modeling pipelines for a data and dashboards platform"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "dagster==1.13.31",
+    "dagster-webserver==1.13.31",
+    "dagster-postgres==0.29.31",
+    "dagster-dbt==0.29.31",
+    "dbt-core==1.12.6",
+    "dbt-postgres==1.11.0",
+    "psycopg2-binary==2.9.13",
+    # RS256 signing of GitHub App JWTs (sources/github/client.py); the attachment
+    # downloader's tests also use it for certificates.
+    "cryptography==50.0.2",
+    "requests>=2.32,<3",
+    # SQLAlchemy 2.1 defaults postgresql:// URLs to psycopg 3; dagster-postgres ships psycopg2.
+    "sqlalchemy>=2.0.40,<2.1",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+
+[tool.dagster]
+module_name = "data_dashboards.definitions"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not integration'"
+markers = ["integration: needs a scratch warehouse database (WAREHOUSE_DB)"]

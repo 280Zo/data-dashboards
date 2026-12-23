@@ -1,0 +1,396 @@
+version: 2
+
+models:
+  - name: stg_hackerone__report_signals
+    description: >
+      Per HackerOne report (latest version): CWE, CVE ids and asset from HackerOne's fields,
+      plus CVE ids, URL paths and package@version tokens found in the report text by fixed
+      regular expressions (documented in the model). Input for correlation.
+    columns:
+      - name: report_id
+        data_tests: [not_null, unique]
+
+unit_tests:
+  - name: hackerone_report_cve_ids_are_staged
+    description: >
+      attributes.cve_ids becomes cve_ids: upper-cased, sorted, comma-separated; null when the
+      report names none or the field is missing or not a list.
+    model: stg_hackerone__reports
+    given:
+      - input: source('raw_hackerone', 'reports')
+        rows:
+          - {natural_id: "1", content_hash: a, first_fetched_at: "2026-12-01 00:00:00+00",
+             payload: '{"attributes": {"cve_ids": ["cve-2023-4966", "CVE-2021-44228"]}}'}
+          - {natural_id: "2", content_hash: b, first_fetched_at: "2026-12-01 00:00:00+00",
+             payload: '{"attributes": {"cve_ids": []}}'}
+          - {natural_id: "3", content_hash: c, first_fetched_at: "2026-12-01 00:00:00+00",
+             payload: '{"attributes": {"cve_ids": null}}'}
+          - {natural_id: "4", content_hash: d, first_fetched_at: "2026-12-01 00:00:00+00",
+             payload: '{"attributes": {}}'}
+    expect:
+      rows:
+        - {report_id: "1", cve_ids: "CVE-2021-44228,CVE-2023-4966"}
+        - {report_id: "2", cve_ids: null}
+        - {report_id: "3", cve_ids: null}
+        - {report_id: "4", cve_ids: null}
+
+  - name: hackerone_signals_use_latest_version
+    description: >
+      One row per report, from its latest version (later observed_at, then later
+      last_activity_at); CWE, CVE ids and asset pass through; a report without text or
+      signals gets nulls and zero counts.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            cwe: CWE-79
+            cve_ids: CVE-2021-44228
+            asset_identifier: old.example.com
+            asset_type: domain
+            report_text: "see https://old.example.com/old/path"
+          - report_id: "1"
+            content_hash: b
+            observed_at: "2026-12-02 00:00:00+00"
+            last_activity_at: "2026-12-02 01:00:00+00"
+            cwe: CWE-89
+            cve_ids: CVE-2023-4966
+            asset_identifier: www.example.com
+            asset_type: url
+            report_text: "see https://www.example.com/new/path"
+          - report_id: "1"
+            content_hash: c
+            observed_at: "2026-12-02 00:00:00+00"
+            last_activity_at: "2026-12-01 23:00:00+00"
+            report_text: "see https://www.example.com/same-run/older-activity"
+          - report_id: "2"
+            content_hash: d
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: null
+    expect:
+      rows:
+        - report_id: "1"
+          cwe: CWE-89
+          cve_ids: CVE-2023-4966
+          text_cve_ids: null
+          asset_identifier: www.example.com
+          asset_type: url
+          text_ghsa_ids: null
+          url_hosts: www.example.com
+          url_paths: www.example.com/new/path
+          package_tokens: null
+          signal_counts: '{"cwe": 1, "cve": 1, "text_cve": 0, "text_ghsa": 0, "asset": 1, "url_host": 1, "url_path": 1, "package": 0}'
+        - report_id: "2"
+          cwe: null
+          cve_ids: null
+          text_cve_ids: null
+          text_ghsa_ids: null
+          asset_identifier: null
+          asset_type: null
+          url_hosts: null
+          url_paths: null
+          package_tokens: null
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 0, "url_path": 0, "package": 0}'
+
+  - name: hackerone_signals_url_paths
+    description: >
+      URL hosts and host-qualified paths (lower-cased host + path): http(s) only; query
+      string, fragment, port and trailing punctuation or slash dropped; markdown link and bold
+      wrappers not kept; a bare host or "/" gives a host but no path; links to HackerOne
+      itself and to reference sites (mitre.org, nist.gov, owasp.org) are left out of both;
+      distinct and sorted.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: |-
+              Request https://www.example.com/api/v1/users?id=1&x=2#frag then
+              http://shop.example.com:8443/cart/checkout. Also [here](https://example.com/account/settings)
+              and **https://example.com/a/b/** and HTTPS://EXAMPLE.COM/api/v1/users again.
+              Bare https://example.com and https://example.com/ and ftp://example.com/files/x.
+              Context: https://hackerone.com/reports/123, https://docs.hackerone.com/x,
+              https://cwe.mitre.org/data/definitions/79.html, https://nvd.nist.gov/vuln/detail/x,
+              https://owasp.org/www-community/attacks/xss/ and `https://example.com/code/span`
+    expect:
+      rows:
+        - report_id: "1"
+          url_hosts: example.com,shop.example.com,www.example.com
+          url_paths: example.com/a/b,example.com/account/settings,example.com/api/v1/users,example.com/code/span,shop.example.com/cart/checkout,www.example.com/api/v1/users
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 3, "url_path": 6, "package": 0}'
+
+  - name: hackerone_signals_url_userinfo_and_underscores
+    description: >
+      A user:password@ or token@ prefix is skipped, never kept in hosts or paths; hosts may
+      hold underscores; an @ after the first / belongs to the path; mailto: is not a URL.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: |-
+              Log in at https://admin:s3cr3t@Intranet_App.example.com:8080/admin/panel?x=1 or
+              with https://tok3n@api.example.com/v2/users; DNS http://_dmarc.example.com/x;
+              profile https://example.com/@user/profile; mail mailto:bob@mail.example.com
+    expect:
+      rows:
+        - report_id: "1"
+          url_hosts: _dmarc.example.com,api.example.com,example.com,intranet_app.example.com
+          url_paths: _dmarc.example.com/x,api.example.com/v2/users,example.com/@user/profile,intranet_app.example.com/admin/panel
+          package_tokens: null
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 4, "url_path": 4, "package": 0}'
+
+  - name: hackerone_signals_url_paths_are_capped
+    description: >
+      At most 20 distinct URL paths are kept (the first 20 in byte order); signal_counts
+      still counts them all.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: >-
+              https://e.com/p01 https://e.com/p02 https://e.com/p03 https://e.com/p04
+              https://e.com/p05 https://e.com/p06 https://e.com/p07 https://e.com/p08
+              https://e.com/p09 https://e.com/p10 https://e.com/p11 https://e.com/p12
+              https://e.com/p13 https://e.com/p14 https://e.com/p15 https://e.com/p16
+              https://e.com/p17 https://e.com/p18 https://e.com/p19 https://e.com/p20
+              https://e.com/p21 https://e.com/p22 https://e.com/p23 https://e.com/p24
+              https://e.com/p25
+    expect:
+      rows:
+        - report_id: "1"
+          url_hosts: e.com
+          url_paths: e.com/p01,e.com/p02,e.com/p03,e.com/p04,e.com/p05,e.com/p06,e.com/p07,e.com/p08,e.com/p09,e.com/p10,e.com/p11,e.com/p12,e.com/p13,e.com/p14,e.com/p15,e.com/p16,e.com/p17,e.com/p18,e.com/p19,e.com/p20
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 1, "url_path": 25, "package": 0}'
+
+  - name: hackerone_signals_url_hosts_cap_keeps_mapped_hosts
+    description: >
+      Hosts that match an asset map pattern (exact, or a *. wildcard's subdomains) are kept
+      first under the cap of 20, then the rest in byte order; the list stays sorted and
+      signal_counts counts them all.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows:
+          - {h1_asset_pattern: "*.target.test", repos: org/web, notes: "weak: wildcard"}
+          - {h1_asset_pattern: WWW.Other.test, repos: org/other, notes: "strong: named"}
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: >-
+              https://h01.e.com https://h02.e.com https://h03.e.com https://h04.e.com
+              https://h05.e.com https://h06.e.com https://h07.e.com https://h08.e.com
+              https://h09.e.com https://h10.e.com https://h11.e.com https://h12.e.com
+              https://h13.e.com https://h14.e.com https://h15.e.com https://h16.e.com
+              https://h17.e.com https://h18.e.com https://h19.e.com https://h20.e.com
+              https://h21.e.com https://www.target.test/x https://target.test
+              https://www.other.test
+    expect:
+      rows:
+        - report_id: "1"
+          url_hosts: h01.e.com,h02.e.com,h03.e.com,h04.e.com,h05.e.com,h06.e.com,h07.e.com,h08.e.com,h09.e.com,h10.e.com,h11.e.com,h12.e.com,h13.e.com,h14.e.com,h15.e.com,h16.e.com,h17.e.com,h18.e.com,www.other.test,www.target.test
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 24, "url_path": 1, "package": 0}'
+
+  - name: hackerone_signals_npm_tokens
+    description: >
+      npm name@version (scoped too, leading v dropped, lower-cased). Emails, @mentions,
+      user@IP and domains that start with a digit are not packages.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: |-
+              The app bundles lodash@4.17.20 and @angular/core@11.0.5, plus jQuery@v3.4.1.
+              Mail alice@example.com or support@1password.com, ssh root@10.0.0.1, thanks @bob
+              and @carol@home for the help; version@2 is not a version.
+    expect:
+      rows:
+        - report_id: "1"
+          package_tokens: "@angular/core@11.0.5,jquery@3.4.1,lodash@4.17.20"
+          url_hosts: null
+          url_paths: null
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 0, "url_path": 0, "package": 3}'
+
+  - name: hackerone_signals_maven_pypi_go_tokens
+    description: >
+      Maven groupId:artifactId:version (written groupId:artifactId@version), PyPI
+      name==version, Go module@vX.Y.Z or "module vX.Y.Z" (go.mod). Host:port, clock times,
+      code comparisons (a == 1.5, x===1.0, id==5), Go paths inside URLs and a host without a
+      path are not packages.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: |-
+              Uses org.apache.logging.log4j:log4j-core:2.14.1 and
+              com.fasterxml.jackson.core:jackson-databind:2.9.10.
+              Not www.example.com:8080 nor 12:30:45.
+              pip: requests==2.25.1 Django==3.1.4; code: if (a == 1.5) x===1.0 id==5
+              go.mod: golang.org/x/net v0.7.0 and github.com/gin-gonic/gin@v1.9.0;
+              not example.com v1.2.3
+    expect:
+      rows:
+        - report_id: "1"
+          package_tokens: com.fasterxml.jackson.core:jackson-databind@2.9.10,django@3.1.4,github.com/gin-gonic/gin@1.9.0,golang.org/x/net@0.7.0,org.apache.logging.log4j:log4j-core@2.14.1,requests@2.25.1
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 0, "url_path": 0, "package": 6}'
+
+  - name: hackerone_signals_go_path_in_url_is_a_url
+    description: A Go-looking module@version inside a URL is a URL path, not a package.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: "https://github.com/foo/bar@v1.2.3"
+    expect:
+      rows:
+        - report_id: "1"
+          package_tokens: null
+          url_hosts: github.com
+          url_paths: github.com/foo/bar@v1.2.3
+
+  - name: hackerone_signals_nuget_rubygems_tokens
+    description: >
+      NuGet PackageReference Include/Version and Install-Package -Version; RubyGems
+      gem 'name', 'version' (a ~>, >= or = constraint dropped). A reference or gem without
+      a version is not a token.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: |-
+              <PackageReference Include="Newtonsoft.Json" Version="12.0.1" />
+              <PackageReference Include="NoVersion.Package" />
+              PM> Install-Package Serilog -Version 2.10.0
+              gem 'rails', '5.2.0'
+              gem "nokogiri", "~> 1.10.4"
+              gem 'devise'
+    expect:
+      rows:
+        - report_id: "1"
+          package_tokens: newtonsoft.json@12.0.1,nokogiri@1.10.4,rails@5.2.0,serilog@2.10.0
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 0, "asset": 0, "url_host": 0, "url_path": 0, "package": 4}'
+
+  - name: hackerone_signals_text_cve_ids
+    description: >
+      CVE ids named in the text but not in HackerOne's cve_ids field: upper-cased, distinct,
+      sorted. A CVE id glued to other letters or with a sequence under four digits is not one.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            cve_ids: CVE-2023-4966
+            report_text: >-
+              Like cve-2021-44228 and CVE-2023-4966 (CVE-2021-44228), also CVE-2019-0708.
+              Not XCVE-2020-1234 nor CVE-2020-12.
+    expect:
+      rows:
+        - report_id: "1"
+          cve_ids: CVE-2023-4966
+          text_cve_ids: CVE-2019-0708,CVE-2021-44228
+          signal_counts: '{"cwe": 0, "cve": 1, "text_cve": 2, "text_ghsa": 0, "asset": 0, "url_host": 0, "url_path": 0, "package": 0}'
+
+  - name: hackerone_signals_text_ghsa_ids
+    description: >
+      GitHub advisory ids (GHSA-xxxx-xxxx-xxxx) in the text: case-insensitive, written
+      GHSA- plus the lower-case id, distinct, sorted. One glued to other letters or digits, or
+      with a group that isn't four characters, is not one.
+    model: stg_hackerone__report_signals
+    given:
+      - input: ref('asset_map')
+        rows: []
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - report_id: "1"
+            content_hash: a
+            observed_at: "2026-12-01 00:00:00+00"
+            report_text: >-
+              See GHSA-jfh8-c2jp-5v3q and ghsa-JFH8-C2JP-5V3Q again (GHSA-p6mc-m468-83gw).
+              Not XGHSA-aaaa-bbbb-cccc, GHSA-abc-defg-hijk, GHSA-abcd-efgh-ijklm or
+              GHSA-abcd-efgh-ijk9_x.
+    expect:
+      rows:
+        - report_id: "1"
+          text_ghsa_ids: GHSA-jfh8-c2jp-5v3q,GHSA-p6mc-m468-83gw
+          signal_counts: '{"cwe": 0, "cve": 0, "text_cve": 0, "text_ghsa": 2, "asset": 0, "url_host": 0, "url_path": 0, "package": 0}'
+
+  - name: reports_latest_is_open_rules
+    model: stg_hackerone__reports_latest
+    given:
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - {report_id: "1", observed_at: "2026-01-01 00:00:00+00", state: triaged, main_state: open}
+          - {report_id: "2", observed_at: "2026-01-01 00:00:00+00", state: some-future-state, main_state: open}
+          - {report_id: "3", observed_at: "2026-01-01 00:00:00+00", state: triaged, main_state: closed}
+          - {report_id: "4", observed_at: "2026-01-01 00:00:00+00", state: triaged, main_state: null}
+          - {report_id: "5", observed_at: "2026-01-01 00:00:00+00", state: resolved, main_state: null}
+          - {report_id: "6", observed_at: "2026-01-01 00:00:00+00", state: null, main_state: draft}
+          - {report_id: "7", observed_at: "2026-01-01 00:00:00+00", state: null, main_state: null}
+          - {report_id: "8", observed_at: "2026-01-01 00:00:00+00", state: retesting, main_state: open}
+    expect:
+      rows:
+        - {tool_finding_id: "1", is_open: true, main_state: open}
+        - {tool_finding_id: "2", is_open: true, main_state: open}
+        - {tool_finding_id: "3", is_open: false, main_state: closed}
+        - {tool_finding_id: "4", is_open: true, main_state: null}
+        - {tool_finding_id: "5", is_open: false, main_state: null}
+        - {tool_finding_id: "6", is_open: false, main_state: draft}
+        - {tool_finding_id: "7", is_open: true, main_state: null}
+        - {tool_finding_id: "8", is_open: false, main_state: open}
+
+  - name: reports_latest_breaks_timestamp_ties
+    description: Two versions stored at the same time; the later last_activity_at wins.
+    model: stg_hackerone__reports_latest
+    given:
+      - input: ref('stg_hackerone__reports')
+        rows:
+          - {report_id: "1", content_hash: a, observed_at: "2026-01-01 00:00:00+00",
+             last_activity_at: "2026-01-01 05:00:00+00", title: newer, state: triaged}
+          - {report_id: "1", content_hash: b, observed_at: "2026-01-01 00:00:00+00",
+             last_activity_at: "2026-01-01 04:00:00+00", title: older, state: new}
+    expect:
+      rows:
+        - {tool_finding_id: "1", title: newer}

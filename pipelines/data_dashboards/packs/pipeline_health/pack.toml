@@ -1,0 +1,7 @@
+name = "pipeline_health"
+title = "Data pipeline health (collection runs, source freshness, refresh history)"
+# Always on: it reads only the platform's ops tables and source-health marts, whatever sources
+# are enabled. Its page (dashboards/) is baked into the Superset image at
+# /app/packs/pipeline_health/dashboards.
+always_on = true
+dashboards = "dashboards"

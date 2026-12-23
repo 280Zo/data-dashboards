@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Regenerates the files that follow from the source manifests (.env.example's source sections,
+# scripts/secret-files.txt). --check writes nothing and exits 1 when one is out of date.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PYTHONPATH=pipelines exec python3 -m data_dashboards.devtools.sync "$@"

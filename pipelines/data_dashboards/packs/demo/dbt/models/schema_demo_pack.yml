@@ -1,0 +1,86 @@
+version: 2
+
+models:
+  - name: demo_tickets
+    description: >
+      One row per demo ticket: its team, first response, and the time it was resolved for
+      good (null while open; a reopened ticket is open until resolved again).
+    columns:
+      - name: ticket_id
+        data_tests: [not_null, unique]
+      - name: team_name
+        data_tests: [not_null]
+
+  - name: demo_ticket_backlog_daily
+    description: >
+      Per day (UTC) and team, from the first ticket to yesterday: opened, resolved for good,
+      and open at the end of the day. Readable by reader.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["day", "team_name"]
+      - expression_is_true:
+          arguments:
+            expression: "opened >= 0 and resolved >= 0 and open_at_end >= 0"
+
+  - name: demo_ticket_age
+    description: Tickets open at the start of today (UTC), with their age in days and band.
+    columns:
+      - name: ticket_id
+        data_tests: [not_null, unique]
+      - name: age_band
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Under a day", "One to three days", "Three to seven days",
+                         "Over a week"]
+
+  - name: demo_csat_weekly
+    description: >
+      Per week (Monday, UTC) and team: survey answers, average score, answers of 4 or 5, and
+      tickets resolved that week and within the team's target hours.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["week_start", "team_name"]
+      - expression_is_true:
+          arguments:
+            expression: "satisfied <= responses and within_target <= resolved"
+
+  - name: demo_forecast_inputs_weekly
+    description: >
+      The weekly history the forecast asset fits: new demo tickets per week, from the first
+      whole week to the current (partial) one, 0 when none.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["series_id", "period_start"]
+    columns:
+      - name: series_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["demo_new_tickets"]
+
+unit_tests:
+  - name: demo_reopened_ticket_open_until_resolved
+    model: demo_tickets
+    given:
+      - input: ref('stg_demo__tickets')
+        rows:
+          - {ticket_id: a, observed_at: "2026-01-01 00:00:00+00", opened_at: "2026-01-01 09:00:00+00", team_id: billing, priority: high}
+          - {ticket_id: b, observed_at: "2026-01-01 00:00:00+00", opened_at: "2026-01-01 10:00:00+00", team_id: billing, priority: low}
+      - input: ref('stg_demo__teams')
+        rows:
+          - {team_id: billing, observed_at: "2026-01-01 00:00:00+00", team_name: Billing, target_hours: 24}
+      - input: ref('stg_demo__ticket_events')
+        rows:
+          - {ticket_id: a, kind: resolved, event_at: "2026-01-02 09:00:00+00"}
+          - {ticket_id: a, kind: reopened, event_at: "2026-01-03 09:00:00+00"}
+          - {ticket_id: b, kind: resolved, event_at: "2026-01-02 09:00:00+00"}
+          - {ticket_id: b, kind: reopened, event_at: "2026-01-03 09:00:00+00"}
+          - {ticket_id: b, kind: resolved, event_at: "2026-01-04 09:00:00+00"}
+    expect:
+      rows:
+        - {ticket_id: a, team_name: Billing, resolved_at: null, was_reopened: true}
+        - {ticket_id: b, team_name: Billing, resolved_at: "2026-01-04 09:00:00+00", was_reopened: true}
